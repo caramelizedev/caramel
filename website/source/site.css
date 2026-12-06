@@ -94,7 +94,7 @@ table:is(.c-contract, .c-limits, .c-rules) thead { position: absolute; width: 1p
 
 /* Article flow */
 .c-article > * + * { margin-top: 18px; }
-.c-article > h2, .c-article > .c-prove, .c-article > .c-guidemap { margin-top: 56px; }
+.c-article > h2, .c-article > .c-guidemap { margin-top: 56px; }
 .c-article p, .c-article li { font-size: 17px; line-height: 1.75; color: var(--body); }
 .c-article p { margin-block: 0; }
 .c-article h1 { margin: 0; font-size: 54px; line-height: 1.04; font-weight: 800; letter-spacing: -.035em; }
@@ -103,7 +103,7 @@ table:is(.c-contract, .c-limits, .c-rules) thead { position: absolute; width: 1p
 .c-eyebrow { font-family: var(--mono); font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent-ink); }
 .c-article > .c-eyebrow + h1 { margin-top: 16px; }
 .c-article > p.c-lede { margin-top: 16px; font-size: 20px; line-height: 1.6; }
-.c-article > :is(.c-contract, .c-tagrow) { margin-top: 28px; }
+.c-article > .c-tagrow { margin-top: 24px; }
 @media (max-width: 859px) { .c-article h1 { font-size: clamp(36px, 8vw, 54px); } }
 .c-article :not(pre) > code { font-family: var(--mono); font-size: .86em; background: var(--panel); border: 1px solid var(--line2); border-radius: 5px; padding: 1px 5px; color: var(--ink); overflow-wrap: anywhere; }
 .c-article :is(.c-map, .c-files) :not(pre) > code { background: none; border: 0; padding: 0; font-size: 13.5px; }
@@ -113,18 +113,18 @@ table:is(.c-contract, .c-limits, .c-rules) thead { position: absolute; width: 1p
 .c-tagrow { display: flex; flex-wrap: wrap; gap: 8px; }
 .c-tag { display: inline-block; font-family: var(--mono); font-size: 12px; padding: 5px 10px; border-radius: 6px; background: var(--panel); color: var(--subtle); }
 .c-tag.c-draft, .c-tag.c-gap { background: var(--tint); color: var(--accent-ink); }
-.c-tag.c-proved { background: var(--tint); color: var(--good); font-weight: 600; }
 .c-kicker { margin: 0; font-family: var(--mono); font-size: 12px; color: var(--accent-ink); }
 .c-article p.c-kicker { font-size: 12px; line-height: 1.4; color: var(--accent-ink); }
 .c-article > p.c-kicker { margin-top: 56px; margin-bottom: 0; }
 .c-article > p.c-kicker + h2 { margin-top: 6px; }
 
-/* Contract, limits, rules and lookups */
-table.c-contract { display: block; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
-table.c-contract tbody { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); background: var(--panel); }
-table.c-contract tr { display: flex; flex-direction: column; gap: 6px; padding: 14px 18px; background: var(--panel); box-shadow: 1px 1px 0 var(--line2); }
-table.c-contract th { text-align: left; font-family: var(--mono); font-size: 11px; font-weight: 400; letter-spacing: .1em; text-transform: uppercase; color: var(--subtle); }
-table.c-contract td { font-size: 16px; line-height: 1.45; color: var(--ink); }
+/* Collapsible details */
+details.c-details { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 12px 16px; }
+details.c-details > summary { cursor: pointer; font-weight: 600; font-size: 15px; color: var(--ink); }
+details.c-details[open] > summary { margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line2); }
+details.c-details > * + * { margin-top: 12px; }
+
+/* Limits, rules and lookups */
 table.c-limits { display: block; }
 table.c-limits tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 12px; }
 table.c-limits tr { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 6px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
@@ -153,11 +153,11 @@ table.c-map td { padding: 12px; border-bottom: 1px solid var(--line2); font-size
 .c-snippet header { padding: 9px 16px; font-family: var(--mono); font-size: 12px; background: var(--code); color: var(--code-dim); border-bottom: 1px solid var(--code-line); }
 .c-snippet pre { margin: 0; padding: 16px; overflow-x: auto; background: var(--code); color: var(--code-ink); font-family: var(--mono); font-size: 13.5px; line-height: 1.75; }
 .c-snippet pre code { font: inherit; }
-.c-snippet:has(+ .c-expect, + .c-passing) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.c-snippet + :is(.c-expect, .c-passing) { margin-top: 0; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 12px 12px; background: var(--panel); padding: 12px 16px; }
-.c-article :is(.c-expect, .c-passing) { font-size: 15px; line-height: 1.6; }
-.c-article :is(.c-expect, .c-passing) strong { margin-right: 10px; font-family: var(--mono); font-size: 12px; font-weight: 400; letter-spacing: .06em; text-transform: uppercase; color: var(--good); }
-.c-article > :is(.c-expect, .c-passing):not(.c-snippet + *) { padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.c-snippet:has(+ .c-expect) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.c-snippet + .c-expect { margin-top: 0; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 12px 12px; background: var(--panel); padding: 12px 16px; }
+.c-article .c-expect { font-size: 15px; line-height: 1.6; }
+.c-article .c-expect strong { margin-right: 10px; font-family: var(--mono); font-size: 12px; font-weight: 400; letter-spacing: .06em; text-transform: uppercase; color: var(--good); }
+.c-article > .c-expect:not(.c-snippet + *) { padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .c-plain { margin: 20px 0 0; padding: 16px; overflow-x: auto; background: var(--code); color: var(--code-ink); border: 1px solid var(--line); border-radius: 12px; font-family: var(--mono); font-size: 13.5px; line-height: 1.75; }
 .c-plain code { font: inherit; }
 .hljs-keyword, .hljs-meta, .hljs-selector-tag { color: var(--syntax-keyword); }
@@ -188,13 +188,7 @@ table.c-map td { padding: 12px; border-bottom: 1px solid var(--line2); font-size
 .c-status-list li { display: flex; justify-content: space-between; gap: 15px; padding: 11px 0; border-bottom: 1px solid var(--line2); font-size: 15px; line-height: 1.5; }
 .c-status-list small { flex: none; align-self: flex-start; font-family: var(--mono); font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--panel); color: var(--subtle); }
 
-/* Prove it, guide map, next */
-.c-prove { padding: 28px; border-radius: 16px; background: var(--tint); }
-.c-prove > * { margin: 0; }
-.c-prove > * + * { margin-top: 16px; }
-.c-prove .c-kicker { text-transform: uppercase; letter-spacing: .12em; }
-.c-prove h2 { margin: 0; }
-.c-prove p { color: var(--ink); }
+/* Guide map and next */
 .c-guidemap { padding: 26px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line2); display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
 .c-guidemap h2 { margin: 0; font-size: 22px; }
 .c-guidemap > ul { flex: 1 1 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 18px 24px; margin: 12px 0 0; padding: 0; list-style: none; }
