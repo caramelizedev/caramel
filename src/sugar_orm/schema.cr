@@ -112,6 +112,7 @@ module SugarORM
       {% json_line = nil %}
       {% check_declarations = [] of Nil %}
       {% band_declarations = [] of Nil %}
+      {% enum_codecs = [] of Nil %}
       {% foreign_keys = [] of Nil %}
       {% drops = [] of Nil %}
       {% primary = [] of Nil %}
@@ -143,11 +144,13 @@ module SugarORM
           {% name = declaration.var.stringify %}
           {% options = {} of Nil => Nil %}
           {% for argument in named %}
-            {% unless %w(primary renamed_from codec version).includes?(argument.name.stringify) %}
+            {% known = %w(primary renamed_from codec version words) %}
+            {% unless known.includes?(argument.name.stringify) %}
               {% problem = "Unknown field option '#{argument.name}' " +
                            "on field '#{name.id}'.\n" +
                            "Remediation: fields accept only `primary: true`, " +
-                           "`renamed_from: :old_name`, `codec: Codec` and `version: true`." %}
+                           "`renamed_from: :old_name`, `codec: Codec`, `version: true` " +
+                           "and, on an enum field, `words: {member: \"word\"}`." %}
               {% statement.raise problem + statement_at %}
             {% end %}
             {% options[argument.name.stringify] = argument.value %}
@@ -183,13 +186,56 @@ module SugarORM
                            "Remediation: set the member in a changeset." %}
               {% declaration.raise problem + declaration_at %}
             {% end %}
-            {% codec = parse_type("::SugarORM::EnumText(::#{enum_type})") %}
-            {% member_names = enum_type.constants.map(&.stringify) %}
+            {% pins = options["words"] %}
+            {% unless pins.is_a?(NilLiteral) || pins.is_a?(NamedTupleLiteral) %}
+              {% problem = "words: on field '#{name.id}' takes a named tuple of members " +
+                           "and the words they keep, like `words: {held: \"on_hold\"}`." %}
+              {% statement.raise problem + statement_at %}
+            {% end %}
+            {% members = enum_type.constants.map(&.stringify) %}
+            {% keys = members.map(&.underscore) %}
+            {% words = [] of Nil %}
+            {% for member in members %}
+              {% words << member.underscore %}
+            {% end %}
+            {% unless pins.is_a?(NilLiteral) %}
+              {% for key, word in pins %}
+                {% key = key.id.stringify %}
+                {% unless keys.includes?(key) %}
+                  {% problem = "words: on field '#{name.id}' names #{key.id}, which is not " +
+                               "a member of #{enum_type}.\n" +
+                               "Remediation: name a member as its word would be, one of " +
+                               "#{keys.join(", ").id}." %}
+                  {% statement.raise problem + statement_at %}
+                {% end %}
+                {% unless word.is_a?(StringLiteral) && word =~ /\A[A-Za-z][A-Za-z0-9_]*\z/ %}
+                  {% problem = "words: on field '#{name.id}' gives #{key.id} the word " +
+                               "#{word}, which is not a string of letters, digits and " +
+                               "underscores that starts with a letter.\n" +
+                               "Remediation: write a word like \"#{key.id}\"." %}
+                  {% statement.raise problem + statement_at %}
+                {% end %}
+                {% for candidate, index in keys %}
+                  {% words[index] = word if candidate == key %}
+                {% end %}
+              {% end %}
+            {% end %}
+            {% for word, index in words %}
+              {% if words.select { |other| other == word }.size > 1 %}
+                {% problem = "Enum field '#{name.id}' stores the word #{word.id} for more " +
+                             "than one member of #{enum_type}.\n" +
+                             "Remediation: give one of them another word with " +
+                             "`words: {#{keys[index].id}: \"...\"}`." %}
+                {% statement.raise problem + statement_at %}
+              {% end %}
+            {% end %}
+            {% enum_codecs << {name: name, type: enum_type, members: members, words: words} %}
+            {% codec = parse_type("::#{@type}::SugarWords#{name.camelcase.id}") %}
             {% digest = 5381 %}
-            {% for character in member_names.join(",").chars %}
+            {% for character in words.join(",").chars %}
               {% digest = (digest * 33 + character.ord) % 1000003 %}
             {% end %}
-            {% quoted = member_names.map { |member| "'#{member.id}'" }.join(", ") %}
+            {% quoted = words.map { |word| "'#{word.id}'" }.join(", ") %}
             {% check_declarations << {
                  node:       statement,
                  suffix:     "#{name.id}_#{digest}",
@@ -197,6 +243,11 @@ module SugarORM
                  range:      nil,
                  expression: "\"#{name.id}\" IN (#{quoted.id})",
                } %}
+          {% elsif !options["words"].is_a?(NilLiteral) %}
+            {% problem = "Field '#{name.id}' is not an enum, so it takes no words:.\n" +
+                         "Remediation: remove words:, which pins the stored word " +
+                         "of an enum member." %}
+            {% statement.raise problem + statement_at %}
           {% end %}
           {% unless (codec && scalar) || sql_types[scalar] %}
             {% problem = "Unsupported type `#{type}` for field '#{name.id}'.\n" +
@@ -1040,6 +1091,37 @@ module SugarORM
             {% span = "#{band[:low_text].id}#{dots.id}#{band[:high_text].id}" %}
             in .{{ band[:name].id }}? then ({{ span.id }})
           {% end %}
+          end
+        end
+      {% end %}
+
+      {% for found in enum_codecs %}
+        # Stores a member of {{ found[:type] }} as its word in the text column
+        # {{ found[:name].id }}: the member's name in snake_case, unless `words:` pinned it.
+        module SugarWords{{ found[:name].camelcase.id }}
+          def self.sql_type : String
+            "text"
+          end
+
+          def self.encode(value : ::{{ found[:type] }}) : String
+            case value
+            {% for member, index in found[:members] %}
+              in ::{{ found[:type] }}::{{ member.id }} then {{ found[:words][index] }}
+            {% end %}
+            end
+          end
+
+          def self.decode(text : String) : ::{{ found[:type] }}
+            case text
+            {% for member, index in found[:members] %}
+              when {{ found[:words][index] }} then ::{{ found[:type] }}::{{ member.id }}
+            {% end %}
+            else
+              raise ArgumentError.new(
+                "#{text.inspect} is not a word of {{ found[:type] }} " +
+                "in {{ found[:name].id }}"
+              )
+            end
           end
         end
       {% end %}

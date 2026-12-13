@@ -93,7 +93,7 @@ module SugarSpec
     schema "sugar_parcels" do
       field id : Int64, primary: true
       field status : ParcelStatus
-      field returned_as : ParcelStatus?
+      field returned_as : ParcelStatus?, words: {pending: "waiting"}
     end
   end
 
@@ -982,7 +982,7 @@ describe "SugarORM with PostgreSQL" do
     end
   end
 
-  it "stores an enum member as its name in text, behind a check listing the members" do
+  it "stores an enum member as its snake_case word in text, behind a check listing the words" do
     SugarSpec.with_tables(owner_url, runtime_url) do |owner|
       parcel = SugarSpec::Parcel.create!(status: SugarSpec::ParcelStatus::OnHold)
       parcel.status.should eq(SugarSpec::ParcelStatus::OnHold)
@@ -997,26 +997,29 @@ describe "SugarORM with PostgreSQL" do
       returned = parcel.update!(returned_as: SugarSpec::ParcelStatus::Pending)
       SugarSpec::Parcel.query.find!(parcel.id).returned_as.should eq(returned.returned_as)
 
-      shape = {status: String, type: String}
+      shape = {status: String, returned_as: String?, type: String}
       rows = SugarORM.sql(<<-SQL, as: shape)
-        SELECT status, pg_typeof(status)::text AS type FROM sugar_parcels ORDER BY id
+        SELECT status, returned_as, pg_typeof(status)::text AS type FROM sugar_parcels ORDER BY id
         SQL
-      rows.should eq([{status: "OnHold", type: "text"}, {status: "Shipped", type: "text"}])
+      rows.should eq([
+        {status: "on_hold", returned_as: "waiting", type: "text"},
+        {status: "shipped", returned_as: nil, type: "text"},
+      ])
 
       check = SugarSpec::Parcel.__sugar_table.checks.first
       check.name.should match(/\Acheck_sugar_parcels_status_\d+\z/)
-      check.expression.should eq(%("status" IN ('Pending', 'Shipped', 'OnHold')))
+      check.expression.should eq(%("status" IN ('pending', 'shipped', 'on_hold')))
       SugarSpec::Parcel.__sugar_table.checks.size.should eq(2)
       expect_raises(PQ::PQError, check.name) do
-        owner.exec("INSERT INTO sugar_parcels (status) VALUES ('on_hold')")
+        owner.exec("INSERT INTO sugar_parcels (status) VALUES ('OnHold')")
       end
       expect_raises(PQ::PQError, "check_sugar_parcels_returned_as_") do
-        owner.exec("INSERT INTO sugar_parcels (status, returned_as) VALUES ('Pending', 'Lost')")
+        owner.exec("INSERT INTO sugar_parcels (status, returned_as) VALUES ('shipped', 'pending')")
       end
 
       owner.exec("ALTER TABLE sugar_parcels DROP CONSTRAINT #{check.name}")
-      owner.exec("INSERT INTO sugar_parcels (status) VALUES ('Lost')")
-      expect_raises(ArgumentError, %("Lost" is not a member of SugarSpec::ParcelStatus)) do
+      owner.exec("INSERT INTO sugar_parcels (status) VALUES ('lost')")
+      expect_raises(ArgumentError, %("lost" is not a word of SugarSpec::ParcelStatus in status)) do
         SugarSpec::Parcel.query.to_a
       end
     end

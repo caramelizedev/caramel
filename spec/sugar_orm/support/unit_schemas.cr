@@ -125,11 +125,13 @@ module SugarUnit
   enum Mood
     Calm
     Busy
+    OnHold
   end
 
   enum MoodLater
     Calm
     Busy
+    OnHold
     Away
   end
 
@@ -145,6 +147,13 @@ module SugarUnit
     schema "unit_desks_later" do
       field id : Int64, primary: true
       field mood : MoodLater
+    end
+  end
+
+  struct PinnedDesk < SugarORM::Schema
+    schema "unit_desks_pinned" do
+      field id : Int64, primary: true
+      field mood : Mood, words: {on_hold: "held", calm: "Calm"}
     end
   end
 

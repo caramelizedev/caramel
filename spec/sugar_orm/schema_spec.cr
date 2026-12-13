@@ -175,24 +175,34 @@ describe SugarORM::Schema do
     ])
     mood, last_mood = desk.checks
     mood.name.should match(/\Acheck_unit_desks_mood_\d+\z/)
-    mood.expression.should eq(%("mood" IN ('Calm', 'Busy')))
-    last_mood.expression.should eq(%("last_mood" IN ('Calm', 'Busy')))
+    mood.expression.should eq(%("mood" IN ('calm', 'busy', 'on_hold')))
+    last_mood.expression.should eq(%("last_mood" IN ('calm', 'busy', 'on_hold')))
     digest = mood.name.lchop("check_unit_desks_mood_")
     last_mood.name.should eq("check_unit_desks_last_mood_#{digest}")
 
     later = SugarUnit::LaterDesk.__sugar_table.checks.first
-    later.expression.should eq(%("mood" IN ('Calm', 'Busy', 'Away')))
+    later.expression.should eq(%("mood" IN ('calm', 'busy', 'on_hold', 'away')))
     later.name.should match(/\Acheck_unit_desks_later_mood_\d+\z/)
     later.name.lchop("check_unit_desks_later_mood_").should_not eq(digest)
 
-    SugarORM::EnumText(SugarUnit::Mood).sql_type.should eq("text")
-    SugarORM::EnumText(SugarUnit::Mood).encode(SugarUnit::Mood::Busy).should eq("Busy")
-    SugarORM::EnumText(SugarUnit::Mood).decode("Busy").should eq(SugarUnit::Mood::Busy)
-    ["busy", "BUSY", "1", "", " Busy"].each do |text|
-      expect_raises(ArgumentError, "is not a member of SugarUnit::Mood") do
-        SugarORM::EnumText(SugarUnit::Mood).decode(text)
+    words = SugarUnit::Desk::SugarWordsMood
+    words.sql_type.should eq("text")
+    words.encode(SugarUnit::Mood::OnHold).should eq("on_hold")
+    words.decode("on_hold").should eq(SugarUnit::Mood::OnHold)
+    ["OnHold", "Busy", "BUSY", "1", "", " busy"].each do |text|
+      expect_raises(ArgumentError, "is not a word of SugarUnit::Mood in mood") do
+        words.decode(text)
       end
     end
+
+    pinned = SugarUnit::PinnedDesk.__sugar_table.checks.first
+    pinned.expression.should eq(%("mood" IN ('Calm', 'busy', 'held')))
+    pinned.name.lchop("check_unit_desks_pinned_mood_").should_not eq(digest)
+    pinned_words = SugarUnit::PinnedDesk::SugarWordsMood
+    pinned_words.encode(SugarUnit::Mood::OnHold).should eq("held")
+    pinned_words.encode(SugarUnit::Mood::Calm).should eq("Calm")
+    pinned_words.decode("held").should eq(SugarUnit::Mood::OnHold)
+    expect_raises(ArgumentError, "is not a word") { pinned_words.decode("on_hold") }
   end
 
   it "declares every concrete schema in the program, sorted by table name" do

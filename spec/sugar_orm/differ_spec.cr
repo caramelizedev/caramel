@@ -617,7 +617,7 @@ describe SugarORM::Differ do
     sql(plan.transactional).should eq([
       %(ALTER TABLE "books" DROP CONSTRAINT "check_books_mood_2"),
       %(ALTER TABLE "books" ADD CONSTRAINT "check_books_mood_1" ) +
-      %(CHECK ("mood" IN ('Calm', 'Busy', 'Away')) NOT VALID),
+      %(CHECK ("mood" IN ('calm', 'busy', 'on_hold', 'away')) NOT VALID),
     ])
     sql(plan.online).should eq([%(ALTER TABLE "books" VALIDATE CONSTRAINT "check_books_mood_1")])
   end

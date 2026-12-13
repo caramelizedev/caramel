@@ -58,22 +58,4 @@ module SugarORM
       T.from_json(text)
     end
   end
-
-  # Stores a member of the enum `E` as its name in a `text` column. A schema uses it
-  # for `field status : OrderStatus`, and derives a check that the column holds one
-  # of the names; reading a name `E` lacks raises ArgumentError.
-  struct EnumText(E)
-    def self.sql_type : String
-      "text"
-    end
-
-    def self.encode(value : E) : String
-      value.to_s
-    end
-
-    def self.decode(text : String) : E
-      E.values.each { |member| return member if member.to_s == text }
-      raise ArgumentError.new("#{text.inspect} is not a member of #{E}")
-    end
-  end
 end

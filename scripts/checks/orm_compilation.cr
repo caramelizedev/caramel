@@ -122,6 +122,27 @@ cases = {
     "no overload matches 'Page::QueryOf(NamedTuple()).where', stage: Colour",
     "stage : ::Page::SugarTypeStage | ::SugarORM::Unset",
   ],
+  "compile_enum_words_unknown_member" => [
+    "compile_enum_words_unknown_member.cr:11:5",
+    "words: on field 'stage' names held, which is not a member of Stage.",
+    "Remediation: name a member as its word would be, one of draft, on_hold.",
+  ],
+  "compile_enum_words_duplicate" => [
+    "compile_enum_words_duplicate.cr:11:5",
+    "Enum field 'stage' stores the word draft for more than one member of Stage.",
+    "Remediation: give one of them another word with `words: {draft: \"...\"}`.",
+  ],
+  "compile_enum_words_bad_word" => [
+    "compile_enum_words_bad_word.cr:11:5",
+    "words: on field 'stage' gives on_hold the word \"on hold\", which is not a string of " \
+    "letters, digits and underscores that starts with a letter.",
+    "Remediation: write a word like \"on_hold\".",
+  ],
+  "compile_enum_words_not_enum" => [
+    "compile_enum_words_not_enum.cr:6:5",
+    "Field 'stage' is not an enum, so it takes no words:.",
+    "Remediation: remove words:, which pins the stored word of an enum member.",
+  ],
   "compile_codec_default" => [
     "compile_codec_default.cr:20:11",
     "Field 'price' has codec: PlainCodec, so it takes no default.",
