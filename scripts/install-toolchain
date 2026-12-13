@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+case $(uname -s) in Linux) exec "$ROOT/scripts/install-toolchain-linux" "$@" ;; esac
 BIN="$ROOT/bin/install-toolchain"
 if [ ! -x "$BIN" ] || [ -n "$(find "$ROOT/tools/installer" -name '*.swift' -newer "$BIN")" ]; then
   if [ "$(id -u)" -eq 0 ]; then echo 'Run scripts/build-installers as the installing user first.' >&2; exit 1; fi

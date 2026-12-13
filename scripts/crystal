@@ -2,6 +2,36 @@
 set -eu
 
 USER_ID=$(id -u)
+# macOS and Linux differ in stat's flags, the realpath binary, shared
+# library names and the per-user temporary directory.
+SYSTEM=$(uname -s)
+case $SYSTEM in
+    Darwin)
+        STAT=-f
+        REALPATH=/bin/realpath
+        MKTEMP=/usr/bin/mktemp
+        SHARED_LIBRARY=dylib
+        SHARED_TMP=/private/tmp
+        USER_FOLDERS=/private/var/folders
+        CARAMEL_DATA="${HOME:-/nonexistent}/Library/Application Support/Caramel"
+        ;;
+    Linux)
+        STAT=-c
+        REALPATH=realpath
+        MKTEMP=mktemp
+        SHARED_LIBRARY=so
+        SHARED_TMP=/tmp
+        USER_FOLDERS=${XDG_RUNTIME_DIR:-/nonexistent}
+        CARAMEL_DATA="${HOME:-/nonexistent}/.local/share/caramel"
+        ;;
+    *) echo "Caramel's toolchain runs on macOS and Linux, not $SYSTEM" >&2; exit 1 ;;
+esac
+owner() { stat $STAT %u "$1"; }
+if [ "$SYSTEM" = Darwin ]; then
+    mode() { stat -f %Lp "$1"; }
+else
+    mode() { stat -c %a "$1"; }
+fi
 case $0 in
     */*) CHECKOUT=$(CDPATH= cd -- "${0%/*}/.." && pwd -P) ;;
     *) CHECKOUT=$(pwd -P) ;;
@@ -15,9 +45,8 @@ if [ -z "${CARAMEL_TOOLCHAIN_ROOT:-}" ]; then
         echo 'No Caramel toolchain is installed for this checkout. Run scripts/install-toolchain.' >&2
         exit 1
     fi
-    read -r OWNER MODE <<EOF
-$(stat -f '%u %Lp' "$POINTER")
-EOF
+    OWNER=$(owner "$POINTER")
+    MODE=$(mode "$POINTER")
     if [ "$OWNER" != "$USER_ID" ] || [ $(( 0$MODE & 022 )) -ne 0 ]; then
         echo "$POINTER must be a regular file you own that no one else can write" >&2
         exit 1
@@ -31,28 +60,59 @@ EOF
     export CARAMEL_TOOLCHAIN_ROOT
 fi
 
-BASE=$(/bin/realpath -- "$CARAMEL_TOOLCHAIN_ROOT")
-# The official archive supplies the standard library, Shards and the
-# collector. The compiler, and the PCRE2 the programs it builds link, are
-# Caramel's build of the same release, which generates code on several
-# threads (ADR 0001).
-CRYSTAL_ROOT=$BASE/data/installs/github-crystal-lang-crystal/1.22.3
-CRYSTAL_BUILD=$BASE/data/installs/github-caramelizedev-caramel-crystal/1.22.3-caramel.1
-COMPILER=$CRYSTAL_BUILD/crystal
+BASE=$($REALPATH -- "$CARAMEL_TOOLCHAIN_ROOT")
 OPENSSL=$BASE/data/installs/conda-openssl/3.6.5
 GMP=$BASE/data/installs/conda-gmp/6.3.0
+if [ "$SYSTEM" = Darwin ]; then
+    # The official archive supplies the standard library, Shards and the
+    # collector. The compiler, and the PCRE2 the programs it builds link,
+    # are Caramel's build of the same release, which generates code on
+    # several threads (ADR 0001).
+    CRYSTAL_ROOT=$BASE/data/installs/github-crystal-lang-crystal/1.22.3
+    CRYSTAL_BUILD=$BASE/data/installs/github-caramelizedev-caramel-crystal/1.22.3-caramel.1
+    COMPILER=$CRYSTAL_BUILD/crystal
+    CRYSTAL_SOURCE=$CRYSTAL_ROOT/src
+    LIBRARIES=$CRYSTAL_BUILD/lib:$CRYSTAL_ROOT/embedded/lib
+    RPATHS=$OPENSSL/lib:$GMP/lib
+else
+    # The official Linux archive is the compiler, with its standard library
+    # and collector. PCRE2, LibYAML and zlib, which the macOS archive
+    # carries, come from the toolchain's conda packages (ADR 0001). Each
+    # package's own directory comes first, ahead of the copies of its
+    # dependencies that another package carries.
+    CRYSTAL_ROOT=$BASE/data/installs/crystal-linux/1.22.3-1
+    COMPILER=$CRYSTAL_ROOT/bin/crystal
+    CRYSTAL_SOURCE=$CRYSTAL_ROOT/share/crystal/src
+    ZLIB=$BASE/data/installs/conda-zlib/1.3.1/lib
+    YAML=$BASE/data/installs/conda-yaml/0.2.5/lib
+    PCRE2=$BASE/data/installs/conda-pcre2/10.47/lib
+    LIBRARIES=$ZLIB:$YAML:$PCRE2:$CRYSTAL_ROOT/lib/crystal
+    RPATHS=$OPENSSL/lib:$GMP/lib:$ZLIB:$YAML:$PCRE2
+fi
 
 # Crystal 1.21 pastes pkg-config output into a shell command without quoting.
 # Keep the metadata in a short private alias; link the durable path into binaries.
 # GMP, which Crystal links by name, is found through one link to its library in
 # the same directory. The alias lives in the per-user temporary directory
 # (TMPDIR, else DARWIN_USER_TEMP_DIR), which no other user can pre-create,
-# unlike /private/tmp.
-KEY=$(printf '%s' "$BASE" | /usr/bin/openssl dgst -sha256 -r)
+# unlike /private/tmp. Linux has no such directory: TMPDIR, else
+# XDG_RUNTIME_DIR, else /tmp, where the checks below refuse a directory
+# that another user made.
+if [ "$SYSTEM" = Darwin ]; then
+    KEY=$(printf '%s' "$BASE" | /usr/bin/openssl dgst -sha256 -r)
+else
+    KEY=$(printf '%s' "$BASE" | sha256sum)
+fi
 REST=${KEY#????????????????}
 KEY=${KEY%"$REST"}
 USER_TEMP=${TMPDIR:-}
-[ -n "$USER_TEMP" ] || USER_TEMP=$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)
+if [ -z "$USER_TEMP" ]; then
+    if [ "$SYSTEM" = Darwin ]; then
+        USER_TEMP=$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)
+    else
+        USER_TEMP=${XDG_RUNTIME_DIR:-/tmp}
+    fi
+fi
 USER_TEMP=${USER_TEMP%/}
 case $USER_TEMP in
     /*) ;;
@@ -60,7 +120,7 @@ case $USER_TEMP in
 esac
 RUNTIME=$USER_TEMP/caramel-compiler-$USER_ID-$KEY
 ALIAS=$RUNTIME/openssl
-GMPLINK=$RUNTIME/libgmp.dylib
+GMPLINK=$RUNTIME/libgmp.$SHARED_LIBRARY
 STAMP=$RUNTIME/.stamp
 
 # The fast path: one stat shows that the private directory, the alias and
@@ -68,7 +128,13 @@ STAMP=$RUNTIME/.stamp
 # stamp it wrote names this toolchain and the unchanged .pc sources. Any
 # mismatch, or any missing file, takes the full path.
 FRESH=
-STATS=$(stat -f '%u %Lp %Sp %i:%m:%z %Y' "$RUNTIME" "$ALIAS" "$GMPLINK" "$STAMP" \
+# GNU stat names a link as "NAME -> TARGET"; the loop keeps the target.
+if [ "$SYSTEM" = Darwin ]; then
+    FORMAT='%u %Lp %Sp %i:%m:%z %Y'
+else
+    FORMAT='%u %a %A %i:%Y:%s %N'
+fi
+STATS=$(QUOTING_STYLE=literal stat $STAT "$FORMAT" "$RUNTIME" "$ALIAS" "$GMPLINK" "$STAMP" \
     "$RUNTIME/libssl.pc" "$RUNTIME/libcrypto.pc" "$RUNTIME/openssl.pc" \
     "$OPENSSL/lib/pkgconfig/libssl.pc" "$OPENSSL/lib/pkgconfig/libcrypto.pc" \
     "$OPENSSL/lib/pkgconfig/openssl.pc" 2>/dev/null) || STATS=
@@ -78,13 +144,14 @@ if [ -n "$STATS" ]; then
     LINE=0
     while read -r OWNER MODE PERMISSIONS IDENTITY TARGET; do
         LINE=$((LINE + 1))
+        [ "$SYSTEM" = Darwin ] || TARGET=${TARGET#* -> }
         case $LINE in
             1) case $PERMISSIONS in d*) ;; *) FRESH= ;; esac
                [ "$OWNER" = "$USER_ID" ] && [ $(( 0$MODE & 077 )) -eq 0 ] || FRESH= ;;
             2) case $PERMISSIONS in l*) ;; *) FRESH= ;; esac
                [ "$OWNER" = "$USER_ID" ] && [ "$TARGET" = "$OPENSSL" ] || FRESH= ;;
             3) case $PERMISSIONS in l*) ;; *) FRESH= ;; esac
-               [ "$OWNER" = "$USER_ID" ] && [ "$TARGET" = "$GMP/lib/libgmp.dylib" ] || FRESH= ;;
+               [ "$OWNER" = "$USER_ID" ] && [ "$TARGET" = "$GMP/lib/libgmp.$SHARED_LIBRARY" ] || FRESH= ;;
             [4-7]) case $PERMISSIONS in -*) ;; *) FRESH= ;; esac
                [ "$OWNER" = "$USER_ID" ] && [ $(( 0$MODE & 077 )) -eq 0 ] || FRESH= ;;
             *) SOURCES="$SOURCES $IDENTITY" ;;
@@ -102,8 +169,8 @@ fi
 if [ -z "$FRESH" ]; then
     [ -d "$RUNTIME" ] || mkdir -m 700 "$RUNTIME" 2>/dev/null || true
     if [ ! -d "$RUNTIME" ] || [ -L "$RUNTIME" ] ||
-        [ "$(stat -f %u "$RUNTIME")" != "$USER_ID" ] ||
-        [ $(( 0$(stat -f %Lp "$RUNTIME") & 077 )) -ne 0 ]; then
+        [ "$(owner "$RUNTIME")" != "$USER_ID" ] ||
+        [ $(( 0$(mode "$RUNTIME") & 077 )) -ne 0 ]; then
         echo 'Compiler metadata directory must be owned and private' >&2
         exit 1
     fi
@@ -111,17 +178,17 @@ if [ -z "$FRESH" ]; then
     if [ ! -e "$ALIAS" ] && [ ! -L "$ALIAS" ]; then
         ln -s "$OPENSSL" "$ALIAS" 2>/dev/null || true
     fi
-    if [ ! -L "$ALIAS" ] || [ "$(stat -f %u "$ALIAS")" != "$USER_ID" ] ||
+    if [ ! -L "$ALIAS" ] || [ "$(owner "$ALIAS")" != "$USER_ID" ] ||
         [ "$(readlink "$ALIAS")" != "$OPENSSL" ]; then
         echo 'Compiler OpenSSL alias conflicts with existing state' >&2
         exit 1
     fi
 
     if [ ! -e "$GMPLINK" ] && [ ! -L "$GMPLINK" ]; then
-        ln -s "$GMP/lib/libgmp.dylib" "$GMPLINK" 2>/dev/null || true
+        ln -s "$GMP/lib/libgmp.$SHARED_LIBRARY" "$GMPLINK" 2>/dev/null || true
     fi
-    if [ ! -L "$GMPLINK" ] || [ "$(stat -f %u "$GMPLINK")" != "$USER_ID" ] ||
-        [ "$(readlink "$GMPLINK")" != "$GMP/lib/libgmp.dylib" ]; then
+    if [ ! -L "$GMPLINK" ] || [ "$(owner "$GMPLINK")" != "$USER_ID" ] ||
+        [ "$(readlink "$GMPLINK")" != "$GMP/lib/libgmp.$SHARED_LIBRARY" ]; then
         echo 'Compiler GMP link conflicts with existing state' >&2
         exit 1
     fi
@@ -135,13 +202,13 @@ if [ -z "$FRESH" ]; then
             echo 'Managed OpenSSL package metadata has no unique prefix' >&2
             exit 1
         fi
-        TEMP=$(/usr/bin/mktemp "$RUNTIME/.pkg-XXXXXX")
+        TEMP=$($MKTEMP "$RUNTIME/.pkg-XXXXXX")
         sed "s|^prefix=.*|prefix=$RUNTIME/openssl|" "$SOURCE" > "$TEMP"
         TARGET=$RUNTIME/$NAME
         if [ -e "$TARGET" ] || [ -L "$TARGET" ]; then
             if [ ! -f "$TARGET" ] || [ -L "$TARGET" ] ||
-                [ "$(stat -f %u "$TARGET")" != "$USER_ID" ] ||
-                [ $(( 0$(stat -f %Lp "$TARGET") & 077 )) -ne 0 ]; then
+                [ "$(owner "$TARGET")" != "$USER_ID" ] ||
+                [ $(( 0$(mode "$TARGET") & 077 )) -ne 0 ]; then
                 rm -f -- "$TEMP"
                 TEMP=
                 echo 'Compiler package metadata must be an owned private file' >&2
@@ -158,16 +225,17 @@ if [ -z "$FRESH" ]; then
     done
 
     # Record what the fast path must find next time.
-    SOURCES=$(stat -f '%i:%m:%z' "$OPENSSL/lib/pkgconfig/libssl.pc" \
+    if [ "$SYSTEM" = Darwin ]; then FORMAT=%i:%m:%z; else FORMAT=%i:%Y:%s; fi
+    SOURCES=$(stat $STAT "$FORMAT" "$OPENSSL/lib/pkgconfig/libssl.pc" \
         "$OPENSSL/lib/pkgconfig/libcrypto.pc" "$OPENSSL/lib/pkgconfig/openssl.pc" | tr '\n' ' ')
-    TEMP=$(/usr/bin/mktemp "$RUNTIME/.stamp-XXXXXX")
+    TEMP=$($MKTEMP "$RUNTIME/.stamp-XXXXXX")
     printf '1 %s %s\n' "$BASE" "${SOURCES% }" > "$TEMP"
     mv -f "$TEMP" "$STAMP"
     TEMP=
 fi
 
-CRYSTAL_PATH=${CRYSTAL_PATH-lib:$CRYSTAL_ROOT/src}
-CRYSTAL_LIBRARY_PATH=${CRYSTAL_LIBRARY_PATH:+$CRYSTAL_LIBRARY_PATH:}$RUNTIME:$CRYSTAL_BUILD/lib:$CRYSTAL_ROOT/embedded/lib
+CRYSTAL_PATH=${CRYSTAL_PATH-lib:$CRYSTAL_SOURCE}
+CRYSTAL_LIBRARY_PATH=${CRYSTAL_LIBRARY_PATH:+$CRYSTAL_LIBRARY_PATH:}$RUNTIME:$LIBRARIES
 PATH=$BASE/bin:${PATH-}
 unset PKG_CONFIG_PATH
 PKG_CONFIG_LIBDIR=$RUNTIME
@@ -242,7 +310,7 @@ if [ -n "$PROGRAM" ]; then
     # in .checkout, so scripts/check all deletes it once the checkout is gone;
     # it also prunes any root unused for 7 days.
     case $CHECKOUT in
-        /private/tmp/* | /private/var/folders/* | "${HOME:-/nonexistent}/Library/Application Support/Caramel"/*) ;;
+        "$SHARED_TMP"/* | "$USER_FOLDERS"/* | "$CARAMEL_DATA"/*) ;;
         *)
             case $PROGRAM in
                 "$CHECKOUT"/*)
@@ -255,7 +323,7 @@ if [ -n "$PROGRAM" ]; then
                 # A check's generated application lives at a fixed path
                 # (scripts/checks/support/harness.cr CHECK_ROOTS), so its
                 # programs keep their objects from one run to the next.
-                /private/tmp/caramel-checks/*)
+                "$SHARED_TMP"/caramel-checks/*)
                     CRYSTAL_CACHE_DIR=$BASE/crystal-cache-programs/$NAME
                     [ -d "$CRYSTAL_CACHE_DIR" ] || mkdir -p "$CRYSTAL_CACHE_DIR"
                     ;;
@@ -295,16 +363,28 @@ case ${1:-} in
 esac
 
 if [ "${1:-}" = eval ]; then
-    DYLD_LIBRARY_PATH=$OPENSSL/lib:$GMP/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}
-    export DYLD_LIBRARY_PATH
+    if [ "$SYSTEM" = Darwin ]; then
+        DYLD_LIBRARY_PATH=$RPATHS${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}
+        export DYLD_LIBRARY_PATH
+    else
+        LD_LIBRARY_PATH=$RPATHS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+        export LD_LIBRARY_PATH
+    fi
 fi
 case ${1:-} in
     build|run|spec)
         SUBCOMMAND=$1
         shift
-        QUOTED=$(printf '%s' "$OPENSSL/lib" | sed "s/'/'\\\\''/g")
-        GMP_QUOTED=$(printf '%s' "$GMP/lib" | sed "s/'/'\\\\''/g")
-        set -- "$SUBCOMMAND" "--link-flags=-Xlinker -rpath -Xlinker '$QUOTED' -Xlinker -rpath -Xlinker '$GMP_QUOTED'" "$@"
+        # One rpath for each directory, quoted for the shell Crystal runs.
+        FLAGS=
+        SAVED_IFS=$IFS
+        IFS=:
+        for DIRECTORY in $RPATHS; do
+            QUOTED=$(printf '%s' "$DIRECTORY" | sed "s/'/'\\\\''/g")
+            FLAGS="$FLAGS${FLAGS:+ }-Xlinker -rpath -Xlinker '$QUOTED'"
+        done
+        IFS=$SAVED_IFS
+        set -- "$SUBCOMMAND" "--link-flags=$FLAGS" "$@"
         ;;
 esac
 

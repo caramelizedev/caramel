@@ -1,0 +1,87 @@
+#!/bin/sh
+# Installs Caramel's toolchain on Linux (ADR 0001). The official Crystal
+# archive, checked against tools/toolchain/crystal-linux.sha256, is both the
+# toolchain's compiler and the bootstrap compiler that builds the installer,
+# tools/installer/install_toolchain_linux.cr, which does the rest.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+RELEASE=1.22.3-1
+
+if [ "$(id -u)" -eq 0 ]; then
+    echo 'Run scripts/install-toolchain as the user who develops Caramel, not as root.' >&2
+    exit 1
+fi
+case $(uname -m) in
+    x86_64 | amd64) ARCH=x86_64 ;;
+    aarch64 | arm64) ARCH=aarch64 ;;
+    *) echo "Caramel's toolchain supports x86_64 and aarch64 Linux, not $(uname -m)." >&2; exit 1 ;;
+esac
+for TOOL in cc curl tar sha256sum; do
+    if ! command -v "$TOOL" > /dev/null 2>&1; then
+        echo "scripts/install-toolchain needs $TOOL; install it with your system's package manager." >&2
+        exit 1
+    fi
+done
+
+NAME=crystal-$RELEASE-linux-$ARCH.tar.gz
+SUMS=$ROOT/tools/toolchain/crystal-linux.sha256
+SUM=$(awk -v name="$NAME" '$2 == name { print $1 }' "$SUMS")
+case $SUM in
+    [0-9a-f]*) [ ${#SUM} -eq 64 ] || SUM= ;;
+    *) SUM= ;;
+esac
+if [ -z "$SUM" ]; then
+    echo "$SUMS has no digest for $NAME" >&2
+    exit 1
+fi
+
+# The verified archive and the compiler unpacked from it, kept in the user's
+# cache so a rerun neither downloads nor unpacks them again.
+CACHE=${XDG_CACHE_HOME:-${HOME:?HOME is not set}/.cache}
+case $CACHE in
+    /*) ;;
+    *) echo 'XDG_CACHE_HOME must be an absolute path' >&2; exit 1 ;;
+esac
+CACHE=$CACHE/caramel/bootstrap
+mkdir -p "$CACHE"
+chmod 700 "$CACHE"
+ARCHIVE=$CACHE/$NAME
+BOOTSTRAP=$CACHE/crystal-$RELEASE-$ARCH
+
+TEMP=
+trap '[ -z "$TEMP" ] || rm -rf -- "$TEMP"' 0
+verified() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(sha256sum < "$1" | cut -c1-64)" = "$SUM" ]
+}
+if ! verified "$ARCHIVE"; then
+    TEMP=$(mktemp -d "$CACHE/.download-XXXXXX")
+    echo "Downloading Crystal $RELEASE for $ARCH Linux" >&2
+    curl --fail --silent --show-error --location --proto =https --proto-redir =https \
+        --connect-timeout 15 --max-time 600 --retry 2 --output "$TEMP/$NAME" \
+        "https://github.com/crystal-lang/crystal/releases/download/${RELEASE%-*}/$NAME"
+    if ! verified "$TEMP/$NAME"; then
+        echo "The downloaded $NAME does not match its pinned SHA-256; nothing was installed." >&2
+        exit 1
+    fi
+    mv -f "$TEMP/$NAME" "$ARCHIVE"
+    rm -rf -- "$TEMP"
+    TEMP=
+    rm -rf -- "$BOOTSTRAP"
+fi
+if [ ! -f "$BOOTSTRAP/.archive-sha256" ] || [ "$(cat "$BOOTSTRAP/.archive-sha256")" != "$SUM" ]; then
+    rm -rf -- "$BOOTSTRAP"
+    TEMP=$(mktemp -d "$CACHE/.unpack-XXXXXX")
+    tar -xzf "$ARCHIVE" -C "$TEMP" --no-same-owner --strip-components=1
+    printf '%s\n' "$SUM" > "$TEMP/.archive-sha256"
+    mv "$TEMP" "$BOOTSTRAP"
+    TEMP=
+fi
+
+BIN=$ROOT/bin/install-toolchain-linux
+if [ ! -x "$BIN" ] || [ -n "$(find "$ROOT/tools/installer" -name '*.cr' -newer "$BIN")" ]; then
+    mkdir -p "$ROOT/bin"
+    echo 'Building the toolchain installer' >&2
+    CRYSTAL_CACHE_DIR=$CACHE/crystal-cache "$BOOTSTRAP/bin/crystal" build --no-debug \
+        "$ROOT/tools/installer/install_toolchain_linux.cr" -o "$BIN"
+fi
+exec "$BIN" --crystal-archive "$ARCHIVE" "$@"

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "coredns": {
+    "version": "1.15.0",
+    "url": "https://github.com/coredns/coredns/releases/download/v1.15.0/coredns_1.15.0_linux_arm64.tgz",
+    "archive_sha256": "73a5bf107c9791d57741ccd59ad138ab00bcd5bb3f62e2e28c999f5c047334a4",
+    "binary_sha256": "c1661cb9ee9f8a47f6eed4de0c18534c818b4ed6988af552c050075de2093228",
+    "license": "Apache-2.0",
+    "license_url": "https://raw.githubusercontent.com/coredns/coredns/v1.15.0/LICENSE"
+  }
+}
