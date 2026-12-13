@@ -16,7 +16,7 @@ private def release_fixture(&)
   File.write(File.join(root, "config/environment.yml"), <<-YAML)
     version: 1
     name: bookshelf
-    postgresql_major: 18
+    postgresql_major: 19
     extensions: []
     domain_suffix: caramel
     YAML

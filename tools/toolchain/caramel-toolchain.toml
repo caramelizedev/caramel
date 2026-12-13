@@ -8,7 +8,11 @@ lockfile_platforms = ["macos-arm64"]
 "github:crystal-lang/crystal" = "1.22.3"
 "github:caramelizedev/caramel-crystal" = "1.22.3-caramel.1"
 "aqua:caddyserver/caddy" = "2.11.9"
-"conda:postgresql" = { version = "18.6", channel = "conda-forge" }
+# PostgreSQL 18 stays beside 19 for Latte's pg_upgrade step (ADR 0016).
+"conda:postgresql" = [
+  { version = "19.0", channel = "conda-forge" },
+  { version = "18.7", channel = "conda-forge" },
+]
 "conda:openssl" = { version = "3.6.5", channel = "conda-forge" }
 "conda:gmp" = { version = "6.3.0", channel = "conda-forge" }
 "conda:pkgconf" = { version = "3.0.7", channel = "conda-forge" }

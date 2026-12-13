@@ -16,7 +16,7 @@ private def project_fixture(&)
   File.write(File.join(root, "config/environment.yml"), <<-YAML)
     version: 1
     name: bookshelf
-    postgresql_major: 18
+    postgresql_major: 19
     extensions: []
     domain_suffix: caramel
     YAML
@@ -40,7 +40,7 @@ describe Caramel::Frappe::Project do
       project.origin.should eq("https://bookshelf.caramel")
       project.module_name.should eq("Bookshelf")
       project.shard_name.should eq("bookshelf")
-      project.metadata.postgresql_major.should eq(18)
+      project.metadata.postgresql_major.should eq(19)
       project.metadata.extensions.should be_empty
       Dir.children(root).sort.should eq(before)
     end
@@ -79,7 +79,7 @@ describe Caramel::Frappe::Project do
       File.write(path, original.gsub("caramel", ".test"))
       Caramel::Frappe::Project.load(root).origin.should eq("https://bookshelf.test")
       invalid_manifests = [
-        original.gsub("18", "17"),
+        original.gsub("19", "18"),
         original.gsub("caramel", "com"),
         original.gsub("bookshelf", "../../outside"),
       ]
