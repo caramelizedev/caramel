@@ -138,7 +138,7 @@ module Caramel::Checks::Installations
     File.write(File.join(directory, "config/environment.yml"), <<-YAML)
       version: 1
       name: #{name}
-      postgresql_major: 18
+      postgresql_major: 19
       extensions: []
       domain_suffix: test
 

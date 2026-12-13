@@ -53,12 +53,16 @@ describe Caramel::Latte::Toolchain do
     root = postgres_unit_root
     begin
       scripts = %w[
-        conda-postgresql/18.6/bin/postgres
-        conda-postgresql/18.6/bin/initdb
-        conda-postgresql/18.6/bin/pg_ctl
-        conda-postgresql/18.6/bin/psql
-        conda-postgresql/18.6/bin/pg_dump
-        conda-postgresql/18.6/bin/pg_restore
+        conda-postgresql/19.0/bin/postgres
+        conda-postgresql/19.0/bin/initdb
+        conda-postgresql/19.0/bin/pg_ctl
+        conda-postgresql/19.0/bin/psql
+        conda-postgresql/19.0/bin/pg_dump
+        conda-postgresql/19.0/bin/pg_restore
+        conda-postgresql/19.0/bin/pg_upgrade
+        conda-postgresql/18.7/bin/postgres
+        conda-postgresql/18.7/bin/pg_ctl
+        conda-postgresql/18.7/bin/pg_controldata
         conda-openssl/3.6.5/bin/openssl
       ]
       scripts.each { |relative| install_tool(root, relative, "#!/bin/sh\n") }
@@ -68,10 +72,14 @@ describe Caramel::Latte::Toolchain do
       tools = Caramel::Latte::Toolchain.new(root)
       tools.root.should eq(File.realpath(root))
       installs = File.join(File.realpath(root), "data/installs")
-      tools.postgres.should eq(File.join(installs, "conda-postgresql/18.6/bin/postgres"))
-      tools.pg_ctl.should end_with("/conda-postgresql/18.6/bin/pg_ctl")
-      tools.pg_dump.should end_with("/conda-postgresql/18.6/bin/pg_dump")
-      tools.pg_restore.should end_with("/conda-postgresql/18.6/bin/pg_restore")
+      tools.postgres.should eq(File.join(installs, "conda-postgresql/19.0/bin/postgres"))
+      tools.pg_ctl.should end_with("/conda-postgresql/19.0/bin/pg_ctl")
+      tools.pg_dump.should end_with("/conda-postgresql/19.0/bin/pg_dump")
+      tools.pg_restore.should end_with("/conda-postgresql/19.0/bin/pg_restore")
+      tools.pg_upgrade.should end_with("/conda-postgresql/19.0/bin/pg_upgrade")
+      tools.postgres_bindir.should eq(File.join(installs, "conda-postgresql/19.0/bin"))
+      tools.previous_postgres_bindir.should eq(File.join(installs, "conda-postgresql/18.7/bin"))
+      tools.previous_pg_ctl.should end_with("/conda-postgresql/18.7/bin/pg_ctl")
       tools.openssl.should end_with("/conda-openssl/3.6.5/bin/openssl")
       tools.caddy.should end_with("/aqua-caddyserver-caddy/2.11.9/caddy")
       tools.coredns.should end_with("/github-coredns-coredns/1.15.0/coredns")
@@ -90,15 +98,32 @@ describe Caramel::Latte::Toolchain do
     end
   end
 
-  it "rejects a PostgreSQL patch version outside the pinned 18.6 toolchain" do
+  it "rejects a PostgreSQL patch version outside the pinned 19.0 toolchain" do
     root = postgres_unit_root
     begin
-      path = File.join(root, "data", "installs", "conda-postgresql", "18.6", "bin", "postgres")
+      path = File.join(root, "data", "installs", "conda-postgresql", "19.0", "bin", "postgres")
       Dir.mkdir_p(File.dirname(path), mode: 0o700)
-      File.write(path, "#!/bin/sh\necho 'postgres (PostgreSQL) 18.5'\n")
+      File.write(path, "#!/bin/sh\necho 'postgres (PostgreSQL) 19.1'\n")
       File.chmod(path, 0o700)
       tools = Caramel::Latte::Toolchain.new(root)
       expect_raises(Caramel::Latte::Toolchain::VersionMismatch) { tools.verify_postgres_version! }
+    ensure
+      remove_postgres_unit_root(root)
+    end
+  end
+
+  it "rejects a previous-major server other than the pinned 18.7 that pg_upgrade runs" do
+    root = postgres_unit_root
+    begin
+      %w[postgres pg_ctl pg_controldata].each do |name|
+        install_tool(root, "conda-postgresql/18.7/bin/#{name}",
+          "#!/bin/sh\necho 'postgres (PostgreSQL) 18.6'\n")
+      end
+      tools = Caramel::Latte::Toolchain.new(root)
+      mismatch = Caramel::Latte::Toolchain::VersionMismatch
+      expect_raises(mismatch, "managed PostgreSQL 18.7 is required") do
+        tools.verify_previous_postgres_version!
+      end
     ensure
       remove_postgres_unit_root(root)
     end
@@ -440,12 +465,12 @@ describe Caramel::Latte::Postgres do
     url.should_not contain("127.0.0.1")
   end
 
-  it "refuses to start an empty cluster beside another major's data, and keeps that data" do
+  it "refuses an empty cluster beside data of a major it cannot upgrade, and keeps that data" do
     tools = postgres_unit_root
     state = "/private/tmp/caramel-latte-majors-#{Random::Secure.hex(8)}"
     Dir.mkdir(state, 0o700)
     begin
-      bin = File.join(tools, "data/installs/conda-postgresql/18.6/bin")
+      bin = File.join(tools, "data/installs/conda-postgresql/19.0/bin")
       Dir.mkdir_p(bin, mode: 0o700)
       marker = File.join(tools, "initdb-ran")
       scripts = {
@@ -462,10 +487,10 @@ describe Caramel::Latte::Postgres do
       toolchain = PinnedVersionToolchain.new(tools)
       service = Caramel::Latte::Postgres.new(paths, toolchain)
       refusal = "Latte's databases are in PostgreSQL 17, " \
-                "but Caramel #{Caramel::VERSION} uses PostgreSQL 18"
+                "but Caramel #{Caramel::VERSION} uses PostgreSQL 19"
       expect_raises(Caramel::Latte::Postgres::WrongMajor, refusal) { service.start }
       File.exists?(marker).should be_false
-      Dir.children(File.join(state, "services/postgres/18/data")).should be_empty
+      Dir.children(File.join(state, "services/postgres/19/data")).should be_empty
       File.read(File.join(previous, "PG_VERSION")).should eq("17\n")
     ensure
       remove_postgres_unit_root(tools)
