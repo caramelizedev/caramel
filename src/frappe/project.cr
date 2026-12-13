@@ -25,8 +25,9 @@ module Caramel::Frappe
       raise Error.new("Unsupported environment.yml version; expected 1") unless @version == 1
       Latte::Site.validate_name(@name)
       @domain_suffix = Latte::Site.normalize_suffix(@domain_suffix)
-      unless @postgresql_major == 18
-        raise Error.new("This Caramel release requires PostgreSQL major 18")
+      unless @postgresql_major == 19
+        raise Error.new("This Caramel release requires PostgreSQL major 19; " \
+                        "write postgresql_major: 19 in config/environment.yml")
       end
       unique = @extensions.uniq.size == @extensions.size
       unless unique && @extensions.all?(&.matches?(EXTENSION))
