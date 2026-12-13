@@ -160,7 +160,7 @@ const tags = (status = 'Draft recipe') => {
 const files = rows => `<div class="c-files">${rows.map(([file,why])=>`<div class="c-file"><code>${file}</code><small>${why}</small></div>`).join('')}</div>`;
 const pages = {
   learn: () => heading('Learn / The Bookshelf path','Start with something real.','Install Caramel 0.23.0, generate a Bookshelf resource, and verify it with real-database request specs.')+
-    note('Caramel ships its own toolchain on Apple Silicon macOS.','Install Apple Command Line Tools first. <code>scripts/install-toolchain</code> installs pinned Crystal 1.22.3, PostgreSQL 18.6, Caddy 2.11.9, and CoreDNS 1.15.0.')+
+    note('Caramel ships its own toolchain on Apple Silicon macOS.','Install Apple Command Line Tools first. <code>scripts/install-toolchain</code> installs pinned Crystal 1.22.3, PostgreSQL 19.0 (with 18.7 kept for the upgrade), Caddy 2.11.9, and CoreDNS 1.15.0.')+
     '<h2 id="c-learn-setup">01 · Install the release</h2><p>Clone <code>v0.23.0</code> and run the six-step setup in the <button class="c-secondary cursor-interaction" data-page="local">Local environment reference</button>, then start local services:</p>'+
     snippet('Terminal · anywhere, after machine setup','frappe services start\n# => postgres, dns, proxy: running; collector running (127.0.0.1:4318)','bash')+
     '<h2 id="c-learn-create">02 · Create your bookshelf</h2><p>Outside the Caramel checkout, generate the app and a <code>Book</code> resource:</p>'+
@@ -2643,7 +2643,7 @@ end`)+
   local: () => heading('Reference / Local environment','A local home for every app.','Latte supervises PostgreSQL, DNS, and HTTPS on macOS, and Frappé builds and serves each app at its own named origin.')+
     '<p>Installing for the first time? Follow <button class="c-secondary cursor-interaction" data-page="learn">Your first application</button>.</p>'+
 
-    '<h2 id="c-local-latte">Latte runs three services, not your application</h2><p>Latte supervises a shared PostgreSQL 18 cluster, CoreDNS, Caddy HTTPS proxy, and OTLP collector on user-owned ports/sockets (logs in <code>~/Library/Application Support/Caramel/logs/</code>, rotated at 1 MiB). Applications themselves run via <code>frappe dev</code>.</p>'+
+    '<h2 id="c-local-latte">Latte runs three services, not your application</h2><p>Latte supervises a shared PostgreSQL 19 cluster, CoreDNS, Caddy HTTPS proxy, and OTLP collector on user-owned ports/sockets (logs in <code>~/Library/Application Support/Caramel/logs/</code>, rotated at 1 MiB). Applications themselves run via <code>frappe dev</code>.</p>'+
     snippet('Terminal · manage Latte and services','frappe services start\nfrappe services stop\nlatte service install\nlatte version\n# => Latte ' + RELEASE + ' (control API 1, 2)','bash')+
     rules([['Port conflict on start or out-of-range <code>CARAMEL_LATTE_*_PORT</code>','refuses startup with conflicting process or invalid port error'],['Stopping daemon (<code>latte stop</code>)','leaves running services intact for adoption by next start','ok']])+
 

@@ -4,8 +4,8 @@ import CryptoKit
 
 private let receiptName = ".caramel-toolchain.json"
 private let receiptFormat = 1
-private let miseURL = "https://github.com/jdx/mise/releases/download/v2026.9.11/mise-v2026.9.11-macos-arm64"
-private let miseSHA = "bbfd47ef65c2278c4e9ba09b523beb1019365a3c0b9c9fc60f686dc16f358e0f"
+private let miseURL = "https://github.com/jdx/mise/releases/download/v2026.12.7/mise-v2026.12.7-macos-arm64"
+private let miseSHA = "4f0b25ff8d1278f3e4eeef6f92cc56ca350d33920378086ecfad63f1381168f7"
 private let releaseCritical = [
     "bin/mise",
     "data/installs/github-caramelizedev-caramel-crystal/1.22.3-caramel.1/crystal",
@@ -13,10 +13,14 @@ private let releaseCritical = [
     "data/installs/github-crystal-lang-crystal/1.22.3/embedded/bin/crystal",
     "data/installs/github-crystal-lang-crystal/1.22.3/embedded/bin/shards",
     "data/installs/aqua-caddyserver-caddy/2.11.9/caddy",
-    "data/installs/conda-postgresql/18.6/bin/postgres",
-    "data/installs/conda-postgresql/18.6/bin/initdb",
-    "data/installs/conda-postgresql/18.6/bin/pg_ctl",
-    "data/installs/conda-postgresql/18.6/bin/psql",
+    "data/installs/conda-postgresql/19.0/bin/postgres",
+    "data/installs/conda-postgresql/19.0/bin/initdb",
+    "data/installs/conda-postgresql/19.0/bin/pg_ctl",
+    "data/installs/conda-postgresql/19.0/bin/psql",
+    "data/installs/conda-postgresql/19.0/bin/pg_upgrade",
+    "data/installs/conda-postgresql/18.7/bin/postgres",
+    "data/installs/conda-postgresql/18.7/bin/pg_ctl",
+    "data/installs/conda-postgresql/18.7/bin/pg_controldata",
     "data/installs/conda-openssl/3.6.5/bin/openssl",
     "data/installs/conda-openssl/3.6.5/lib/libssl.3.dylib",
     "data/installs/conda-openssl/3.6.5/lib/libcrypto.3.dylib",
@@ -432,10 +436,13 @@ private final class ToolchainInstallation {
             ([path(installs, "github-crystal-lang-crystal/1.22.3/embedded/bin/crystal"), "--version"], "Crystal 1.22.3"),
             ([path(installs, "github-crystal-lang-crystal/1.22.3/embedded/bin/shards"), "--version"], "Shards 0.20.0"),
             ([path(installs, "aqua-caddyserver-caddy/2.11.9/caddy"), "version"], "v2.11.9"),
-            ([path(installs, "conda-postgresql/18.6/bin/postgres"), "--version"], "postgres (PostgreSQL) 18.6"),
-            ([path(installs, "conda-postgresql/18.6/bin/initdb"), "--version"], "initdb (PostgreSQL) 18.6"),
-            ([path(installs, "conda-postgresql/18.6/bin/pg_ctl"), "--version"], "pg_ctl (PostgreSQL) 18.6"),
-            ([path(installs, "conda-postgresql/18.6/bin/psql"), "--version"], "psql (PostgreSQL) 18.6"),
+            ([path(installs, "conda-postgresql/19.0/bin/postgres"), "--version"], "postgres (PostgreSQL) 19.0"),
+            ([path(installs, "conda-postgresql/19.0/bin/initdb"), "--version"], "initdb (PostgreSQL) 19.0"),
+            ([path(installs, "conda-postgresql/19.0/bin/pg_ctl"), "--version"], "pg_ctl (PostgreSQL) 19.0"),
+            ([path(installs, "conda-postgresql/19.0/bin/psql"), "--version"], "psql (PostgreSQL) 19.0"),
+            ([path(installs, "conda-postgresql/19.0/bin/pg_upgrade"), "--version"], "pg_upgrade (PostgreSQL) 19.0"),
+            ([path(installs, "conda-postgresql/18.7/bin/postgres"), "--version"], "postgres (PostgreSQL) 18.7"),
+            ([path(installs, "conda-postgresql/18.7/bin/pg_ctl"), "--version"], "pg_ctl (PostgreSQL) 18.7"),
             ([path(installs, "conda-openssl/3.6.5/bin/openssl"), "version"], "OpenSSL 3.6.5"),
             ([path(installs, "conda-pkgconf/3.0.7/bin/pkgconf"), "--version"], "3.0.7"),
             ([path(installs, "github-coredns-coredns/1.15.0/coredns"), "-version"], "CoreDNS-1.15.0"),

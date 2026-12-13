@@ -19,7 +19,7 @@ module Caramel::Checks
     def initialize
       toolchain = Checks.toolchain_root
       super("caramel-schema-diff-")
-      @psql = File.join(toolchain, "data/installs/conda-postgresql/18.6/bin/psql")
+      @psql = File.join(toolchain, "data/installs/conda-postgresql/19.0/bin/psql")
       @project = File.join(@projects, "shelf")
     end
 

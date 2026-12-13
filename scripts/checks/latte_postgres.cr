@@ -44,9 +44,9 @@ module Caramel::Checks::LattePostgres
       end
     end
     toolchain = File.realpath(Checks.toolchain_root)
-    pg = File.join(toolchain, "data/installs/conda-postgresql/18.6/bin")
+    pg = File.join(toolchain, "data/installs/conda-postgresql/19.0/bin")
     unless File.file?(File.join(pg, "initdb")) && File.file?(File.join(pg, "pg_ctl"))
-      STDERR.puts "Pinned PostgreSQL 18.6 tools are unavailable " \
+      STDERR.puts "Pinned PostgreSQL 19.0 tools are unavailable " \
                   "in the managed toolchain; rerun scripts/install-toolchain."
       return 2
     end

@@ -82,7 +82,7 @@ module Caramel::Checks
     def initialize
       @tools = BrowserTools.installed
       toolchain = Checks.toolchain_root
-      @psql = File.join(toolchain, "data/installs/conda-postgresql/18.6/bin/psql")
+      @psql = File.join(toolchain, "data/installs/conda-postgresql/19.0/bin/psql")
       @fixture = LatteFixture.new("caramel-browser-")
       @project = File.join(@fixture.projects, NAME)
       @origin = ""
