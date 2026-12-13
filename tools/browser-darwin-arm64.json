@@ -1,18 +1,18 @@
 {
   "version": 1,
   "chrome-for-testing": {
-    "version": "155.0.8059.39",
+    "version": "159.0.8154.59",
     "chrome-headless-shell": {
-      "url": "https://storage.googleapis.com/chrome-for-testing-public/155.0.8059.39/mac-arm64/chrome-headless-shell-mac-arm64.zip",
-      "archive_sha256": "b3e093c06001c41e68decbc8dd4a62f9efe4bf4e4dd247a686ea531863448d75",
-      "binary_sha256": "93039c9fbd18302515c40f1d9d147967402ac67aa0e81b44c623f889315d9285"
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/mac-arm64/chrome-headless-shell-mac-arm64.zip",
+      "archive_sha256": "ecc6d4de24a3b0319fd1c6b7c284d05c6798ce4649c4b74a7d657fd6ad1b4c3b",
+      "binary_sha256": "8f4ca23ae2ecdc1b4ca5880ce5dde0bdcd2320cc1176c00f2be2ee5006387f58"
     },
     "chromedriver": {
-      "url": "https://storage.googleapis.com/chrome-for-testing-public/155.0.8059.39/mac-arm64/chromedriver-mac-arm64.zip",
-      "archive_sha256": "765c1a4c3e5eeca0e8a5eb5d0810998152394f1eb8c96ac7a7e711c97220e8f3",
-      "binary_sha256": "cb61fc4030645f90b6f9f9c11aa31e7e00e0f912659eafbbb8e8f301fc084dc0"
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/mac-arm64/chromedriver-mac-arm64.zip",
+      "archive_sha256": "18a07cb9cc5585c70dd4fabd5b490825a74e43b73f49fda4e7881956a3d1da07",
+      "binary_sha256": "143400913279e6243f74b3a7161208b83dfac407bda2c661185e7619e700140a"
     },
     "license": "BSD-3-Clause",
-    "license_url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/155.0.8059.39/LICENSE"
+    "license_url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.59/LICENSE"
   }
 }

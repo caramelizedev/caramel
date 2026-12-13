@@ -18,4 +18,4 @@ shards:
 
   pg:
     git: https://github.com/will/crystal-pg.git
-    version: 0.31.0+git.commit.8b63363430edb5c09d5612f9776e6398efe48bce
+    version: 0.32.0+git.commit.c306b5876760f373c73d472769bc3cf296ed91ef

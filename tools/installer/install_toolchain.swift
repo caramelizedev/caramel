@@ -12,7 +12,7 @@ private let releaseCritical = [
     "data/installs/github-caramelizedev-caramel-crystal/1.22.3-caramel.1/lib/libpcre2-8.a",
     "data/installs/github-crystal-lang-crystal/1.22.3/embedded/bin/crystal",
     "data/installs/github-crystal-lang-crystal/1.22.3/embedded/bin/shards",
-    "data/installs/aqua-caddyserver-caddy/2.11.4/caddy",
+    "data/installs/aqua-caddyserver-caddy/2.11.9/caddy",
     "data/installs/conda-postgresql/18.6/bin/postgres",
     "data/installs/conda-postgresql/18.6/bin/initdb",
     "data/installs/conda-postgresql/18.6/bin/pg_ctl",
@@ -22,7 +22,7 @@ private let releaseCritical = [
     "data/installs/conda-openssl/3.6.5/lib/libcrypto.3.dylib",
     "data/installs/conda-gmp/6.3.0/lib/libgmp.10.dylib",
     "data/installs/conda-pkgconf/3.0.7/bin/pkgconf",
-    "data/installs/github-coredns-coredns/1.14.7/coredns"
+    "data/installs/github-coredns-coredns/1.15.0/coredns"
 ]
 private let releaseAliases = [
     "bin/shards": "../data/installs/github-crystal-lang-crystal/1.22.3/embedded/bin/shards",
@@ -431,14 +431,14 @@ private final class ToolchainInstallation {
             ([path(installs, "github-caramelizedev-caramel-crystal/1.22.3-caramel.1/crystal"), "--version"], "Crystal 1.22.3"),
             ([path(installs, "github-crystal-lang-crystal/1.22.3/embedded/bin/crystal"), "--version"], "Crystal 1.22.3"),
             ([path(installs, "github-crystal-lang-crystal/1.22.3/embedded/bin/shards"), "--version"], "Shards 0.20.0"),
-            ([path(installs, "aqua-caddyserver-caddy/2.11.4/caddy"), "version"], "v2.11.4"),
+            ([path(installs, "aqua-caddyserver-caddy/2.11.9/caddy"), "version"], "v2.11.9"),
             ([path(installs, "conda-postgresql/18.6/bin/postgres"), "--version"], "postgres (PostgreSQL) 18.6"),
             ([path(installs, "conda-postgresql/18.6/bin/initdb"), "--version"], "initdb (PostgreSQL) 18.6"),
             ([path(installs, "conda-postgresql/18.6/bin/pg_ctl"), "--version"], "pg_ctl (PostgreSQL) 18.6"),
             ([path(installs, "conda-postgresql/18.6/bin/psql"), "--version"], "psql (PostgreSQL) 18.6"),
             ([path(installs, "conda-openssl/3.6.5/bin/openssl"), "version"], "OpenSSL 3.6.5"),
             ([path(installs, "conda-pkgconf/3.0.7/bin/pkgconf"), "--version"], "3.0.7"),
-            ([path(installs, "github-coredns-coredns/1.14.7/coredns"), "-version"], "CoreDNS-1.14.7"),
+            ([path(installs, "github-coredns-coredns/1.15.0/coredns"), "-version"], "CoreDNS-1.15.0"),
             ([path(root, "project/smoke")], "{\"message\":\"Caramel\",\"regex\":\"0\",\"decimal\":\"0.3\"}")
         ]
         var evidence: [[String: Any]] = []
