@@ -31,6 +31,7 @@ Caramel follows semantic versioning. During 0.x a minor release may break compat
 - Caramel now requires crystal-pg 0.32.0, which closes result sets that a read leaves early and decodes PostgreSQL range columns. In an application, run `frappe shards update pg`, then `frappe setup`. Code that reads `PQ::ConnInfo#sslmode` gets a `PQ::SSLMode` where it got a Symbol.
 - Latte now runs Caddy 2.11.9, with the bug and security fixes of its 2.11.5 to 2.11.9 releases, and CoreDNS 1.15.0. Installing this release sets up a new toolchain directory with the new CoreDNS; nothing else changes.
 - `frappe new` writes htmx 4.0.2, with the fixes of its 4.0.1 and 4.0.2 releases. An existing application keeps its own copy under `public/assets/`; to take the new one, copy `vendor/htmx/htmx-4.0.2.min.js` from Caramel's repository to `public/assets/` and `app/assets/vendor/`, change the name in the layout's script tag, and delete the old file.
+- SugarORM: `preload(:books, Book.query.where(published: true).order_by(:published_at, :desc))` loads only the children the query keeps, in its order, in the preload's one statement; a `has_one` preload takes the first child in that order. The query must be of the association's schema with no preloads of its own, and only `has_many` and `has_one` take one, or the call fails compilation; a query with `limit`, `offset`, `joins` or `lock` raises `ArgumentError` ([ADR 0007](docs/decisions/0007-sugarorm.md)).
 
 ## 0.23.0 - 2026-11-08
 

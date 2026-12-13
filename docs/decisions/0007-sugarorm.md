@@ -21,7 +21,7 @@ An application needs pure schemas, association safety at compile time, explicit 
 9. **A record's JSON holds only the columns its schema lists.** A schema that lists none fails compilation where a record would be written as JSON.
 10. **A changeset is a class, and the only mutable boundary.** Its params are checked against the schema at compile time, and it carries the errors and the outcome of a write. An upsert is declared on it.
 11. **The facade builds a changeset and returns it.** Every facade method and query terminal also takes an explicit database handle.
-12. **An association that was not preloaded has no methods.** Its accessor returns a generated sentinel type whose name carries the remedy, and a preload changes the query's return type.
+12. **An association that was not preloaded has no methods.** Its accessor returns a generated sentinel type whose name carries the remedy, and a preload changes the query's return type. A `has_many` or `has_one` preload takes a query of its children, whose conditions and orders join the preload's one statement; it takes no limit.
 13. **Queries are immutable and check names and types at compile time.** A value that may be nil does not compile in `where`; the literal `nil` is IS NULL. The top-level words `not`, `over`, `under`, `starting_with`, `ending_with` and `containing` are values keyword `where` takes; `not` keeps the rows with no value unless it says `unknown: :drop`. `where_condition` is a method of its own.
 14. **The Repo holds one pool and binds connections to fibers.** A nested transaction is a savepoint.
 15. **Hand-written SQL is read as named tuples of a declared shape.**
@@ -60,6 +60,7 @@ An application needs pure schemas, association safety at compile time, explicit 
 - The words are top-level methods, as `puts` is, so a query reads the same in an action, a spec or a script; a class's own method of the same name wins inside that class.
 - `not` keeps the rows with no value by default, as `IS DISTINCT FROM` does; SQL's `<>` drops them without saying so.
 - Rejected: operator hashes (`{not: …}`), which accept their keys in any order, and block predicates (`where { copies > 3 }`), where Crystal cannot refuse `&&` or `||` between two conditions, so half of one is dropped silently.
+- A limit in a preload's query would count every owner's children together, so it is refused; a limit per owner needs a window function and is left for later. A `belongs_to` preload takes no query, because a filtered parent would make a required reference nil.
 - Rejected: keeping `where_null` and `where_in`; `where(field: nil)` and `where(<belongs_to>: parent)` say the same in the one `where`.
 - `IS NOT TRUE` keeps the rows where a condition is NULL; `NOT` would leave them out of both halves.
 - A range named once cannot drift between the queries that use it; an overlap would put one value in two bands.

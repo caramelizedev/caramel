@@ -65,6 +65,8 @@ def exercise(db : DB::Database)
   SugarORM::Repo.insert(db, Team::DefaultChangeset.new(name: "Delta")).saved?
   Team::Query.each(db) { |row| row.id }
   Team.query.exists?(db) && Team.query.delete_all(db)
+  Team.query.preload(:users, User.query.where(email: "a@b.c").order_by(:email)).to_a(db)
+  Team::Query.preload(:profile, Profile.query.order_by(:id, :desc)).to_a(db)
 end
 
 exercise(DB.open("postgres://unused@localhost/unused")) if ARGV.includes?("--never")
