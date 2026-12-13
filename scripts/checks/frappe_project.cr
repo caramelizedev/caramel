@@ -201,7 +201,7 @@ module Caramel::Checks
               br
               plain "A lot more possibility."
             }
-            script(src: "/assets/htmx-4.0.0.min.js")
+            script(src: "/assets/htmx-4.0.2.min.js")
           }
         }
         assert!(welcome.match(page.stdout), welcome.failure_message(page.stdout))

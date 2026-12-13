@@ -29,7 +29,7 @@ module Caramel
     STRICT_TRANSPORT_SECURITY = "max-age=31536000"
 
     WELL_KNOWN = ".well-known"
-    # A name that carries a version, such as htmx-4.0.0.min.js, never changes.
+    # A name that carries a version, such as htmx-4.0.2.min.js, never changes.
     VERSIONED_ASSET = /-\d+\.\d+\.\d+(?:\.min)?\.[A-Za-z0-9]+\z/
     IMMUTABLE       = "public, max-age=31536000, immutable"
     REVALIDATE      = "no-cache"

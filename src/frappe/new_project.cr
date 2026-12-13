@@ -79,9 +79,9 @@ module Caramel::Frappe
         result[path] = content
       end
       result["shard.lock"] = shard_lock(source, result["shard.yml"])
-      htmx = File.read(File.join(@framework_root, "vendor/htmx/htmx-4.0.0.min.js"))
-      result["public/assets/htmx-4.0.0.min.js"] = htmx
-      result["app/assets/vendor/htmx-4.0.0.min.js"] = htmx
+      htmx = File.read(File.join(@framework_root, "vendor/htmx/htmx-4.0.2.min.js"))
+      result["public/assets/htmx-4.0.2.min.js"] = htmx
+      result["app/assets/vendor/htmx-4.0.2.min.js"] = htmx
       islands = File.read(File.join(@framework_root, "src/caramel/islands.js"))
       result["public/assets/caramel-islands.js"] = islands
       result["app/assets/vendor/caramel-islands.js"] = islands

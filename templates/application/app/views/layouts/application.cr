@@ -11,7 +11,7 @@ module App::Views::Layouts
           meta name: "viewport", content: "width=device-width, initial-scale=1"
           title { "#{@page.title} · #{App::TITLE}" }
           link rel: "stylesheet", href: "/assets/app.css"
-          script src: "/assets/htmx-4.0.0.min.js", defer: true
+          script src: "/assets/htmx-4.0.2.min.js", defer: true
           script src: "/assets/caramel-islands.js", defer: true
           script src: "/assets/app.js", defer: true
         end
