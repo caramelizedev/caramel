@@ -14,7 +14,10 @@ module Caramel::Latte
   # Projects receive databases and non-privileged roles inside this cluster;
   # project removal never removes those databases.
   class Postgres
-    MAJOR           = Toolchain::POSTGRES_MAJOR
+    MAJOR          = Toolchain::POSTGRES_MAJOR
+    PREVIOUS_MAJOR = Toolchain::PREVIOUS_POSTGRES_MAJOR
+    # pg_upgrade copies or clones every file of the previous cluster.
+    UPGRADE_TIMEOUT = 30.minutes
     MAX_CONNECTIONS = 64
     # The schema of `pg_stat_statements` in the development database (ADR 0012).
     STATISTICS_SCHEMA          = "caramel_stats"
@@ -70,6 +73,9 @@ module Caramel::Latte
     end
 
     class SecretMissing < Error
+    end
+
+    class UpgradeFailed < Error
     end
 
     class BranchExists < Error
@@ -563,17 +569,26 @@ module Caramel::Latte
     @socket_directory : String
     @admin_record : AdminMaterial?
 
-    # ameba:disable Metrics/CyclomaticComplexity -- recovery for each startup step
     private def start_locked! : Nil
+      start_server_locked!
+      apply_extension_updates!
+    end
+
+    # ameba:disable Metrics/CyclomaticComplexity -- recovery for each startup step
+    private def start_server_locked! : Nil
       @toolchain.verify_postgres_version!(Toolchain::POSTGRES_VERSION)
       validate_data_directory!
       if cluster_initialized?
         verify_cluster_major!
         ensure_admin_material!(false)
+      elsif previous = previous_cluster
+        ensure_admin_material!(false)
+        OperationDeadline.without { upgrade_cluster!(previous) }
       else
         refuse_other_major_cluster!
         ensure_admin_material!(true)
-        initialize_cluster!
+        initialize_cluster!(@data_directory)
+        verify_cluster_major!
       end
 
       move_stale_pid_file!
@@ -727,9 +742,9 @@ module Caramel::Latte
       raise WrongMajor.new(MAJOR, actual) unless actual == MAJOR
     end
 
-    # Until a release ships the pg_upgrade step for a major bump (ADR 0016),
-    # another major's cluster holds the user's databases: starting an empty
-    # cluster beside it would look like losing them.
+    # A cluster of a major this release cannot upgrade holds the user's
+    # databases: starting an empty cluster beside it would look like losing
+    # them (ADR 0016). The previous major's cluster is upgraded instead.
     private def refuse_other_major_cluster! : Nil
       root = @paths.postgres_root
       Dir.children(root).each do |name|
@@ -740,12 +755,16 @@ module Caramel::Latte
       end
     end
 
-    private def initialize_cluster! : Nil
+    # Initializes a cluster in *directory*. An upgrade passes the previous
+    # cluster's checksum setting, which pg_upgrade requires the new one to share.
+    private def initialize_cluster!(directory : String, checksums : Bool = true) : Nil
       passfile = initdb_password_file
+      argv = [@toolchain.initdb, "-D", directory, "--username", ADMIN_USER,
+              "--pwfile", passfile, "--encoding=UTF8", "--locale=C",
+              "--auth-local=scram-sha-256", "--auth-host=scram-sha-256", "--no-instructions"]
+      argv << "--no-data-checksums" unless checksums
       result = ProcessRunner.run(
-        [@toolchain.initdb, "-D", @data_directory, "--username", ADMIN_USER,
-         "--pwfile", passfile, "--encoding=UTF8", "--locale=C",
-         "--auth-local=scram-sha-256", "--auth-host=scram-sha-256", "--no-instructions"],
+        argv,
         env: @toolchain.environment,
         timeout: 120.seconds,
         output_limit: 16 * 1024,
@@ -753,7 +772,195 @@ module Caramel::Latte
       unless result.success?
         raise Error.new("managed PostgreSQL initialization failed: #{result.diagnostic}")
       end
+    end
+
+    # The previous major's cluster when it holds Latte's databases and this
+    # major's does not: this release upgrades it (ADR 0016).
+    private def previous_cluster : String?
+      directory = File.join(@paths.postgres_root, PREVIOUS_MAJOR.to_s, "data")
+      version = File.join(directory, "PG_VERSION")
+      info = File.info?(version, follow_symlinks: false)
+      return unless info
+      StateSecurity.validate_owned_directory(directory)
+      if info.symlink?
+        raise OwnershipError.new("PostgreSQL #{PREVIOUS_MAJOR} version file is a symlink")
+      end
+      unless info.file? && owned?(info)
+        raise OwnershipError.new("PostgreSQL #{PREVIOUS_MAJOR} version file has foreign ownership")
+      end
+      actual = File.read(version).strip.to_i?
+      raise WrongMajor.new(MAJOR, actual || 0) unless actual == PREVIOUS_MAJOR
+      directory
+    end
+
+    # Moves Latte's databases from the previous major's cluster to this one
+    # with pg_upgrade. The new cluster is built beside the data directory and
+    # takes its place only once pg_upgrade succeeds, and the previous cluster
+    # is cloned or copied, never linked, so a failure at any step leaves it
+    # as it was and the next start tries again.
+    private def upgrade_cluster!(previous : String) : Nil
+      @toolchain.verify_previous_postgres_version!
+      prepare_previous_cluster!(previous)
+      parent = File.dirname(@data_directory)
+      staging = File.join(parent, "upgrade")
+      remove_owned_directory(staging)
+      Dir.mkdir(staging, 0o700)
+      initialize_cluster!(staging, checksums: data_checksums?(previous))
+      mode = upgrade_mode(previous, staging)
+      result = run_pg_upgrade(previous, staging, [mode])
+      log = File.join(@paths.logs_dir, "postgres-upgrade.log")
+      ensure_private_file_parent(log)
+      atomic_private_write(log, "#{result.stdout}#{result.stderr}")
+      unless result.success?
+        raise UpgradeFailed.new(
+          "Latte could not upgrade its databases from PostgreSQL #{PREVIOUS_MAJOR} to " \
+          "#{MAJOR}; #{previous} was preserved unchanged. pg_upgrade's report is in #{log}, " \
+          "and its logs are in #{File.join(staging, "pg_upgrade_output.d")}. " \
+          "Start the services again to retry.")
+      end
+      updates = File.join(@socket_directory, "update_extensions.sql")
+      if File.file?(updates)
+        atomic_private_write(extension_updates_path, File.read(updates))
+        File.delete(updates)
+      end
+      delete_old_cluster_script
+      Dir.delete(@data_directory)
+      File.rename(staging, @data_directory)
       verify_cluster_major!
+      STDERR.puts("Latte PostgreSQL: upgraded the databases from PostgreSQL #{PREVIOUS_MAJOR} " \
+                  "to #{MAJOR}. The PostgreSQL #{PREVIOUS_MAJOR} cluster stays in #{previous}; " \
+                  "delete it once your databases are as you expect.")
+    end
+
+    # pg_upgrade refuses a database that does not allow connections, as a
+    # branch guard an interrupted operation left does. Releases the guards on
+    # the previous cluster, starting it for that if an earlier release's Latte
+    # is not running it, and leaves it stopped.
+    private def prepare_previous_cluster!(previous : String) : Nil
+      move_stale_pid_file!(previous)
+      if File.exists?(File.join(previous, "postmaster.pid"))
+        raise Error.new(unverified_pid_message(previous)) unless postmaster_identity(previous)
+      else
+        start_previous_server!(previous)
+      end
+      begin
+        run_admin_psql(RELEASE_GUARDS_SQL)
+      ensure
+        stop_previous_server!(previous)
+      end
+    end
+
+    private def start_previous_server!(previous : String) : Nil
+      log = File.join(@paths.logs_dir, "postgres-#{PREVIOUS_MAJOR}.log")
+      ensure_private_file_parent(log)
+      result = ProcessRunner.run(
+        [@toolchain.previous_pg_ctl, "-D", previous, "-l", log,
+         "-o", "-k #{@socket_directory} -c listen_addresses='' -c unix_socket_permissions=0700",
+         "-w", "start"],
+        env: @toolchain.environment,
+        timeout: 60.seconds,
+        output_limit: 16 * 1024,
+      )
+      return if result.success?
+      raise UpgradeFailed.new("PostgreSQL #{PREVIOUS_MAJOR} did not start on #{previous} " \
+                              "to prepare the upgrade; data was preserved. Its log is in #{log}.")
+    end
+
+    # pg_upgrade needs the previous cluster stopped, and an earlier release's
+    # Latte may still run it. Only a verified postmaster of that directory is
+    # stopped.
+    private def stop_previous_server!(previous : String) : Nil
+      move_stale_pid_file!(previous)
+      return unless File.exists?(File.join(previous, "postmaster.pid"))
+      raise Error.new(unverified_pid_message(previous)) unless postmaster_identity(previous)
+      result = ProcessRunner.run(
+        [@toolchain.previous_pg_ctl, "-D", previous, "-m", "fast", "-w", "stop"],
+        env: @toolchain.environment,
+        timeout: 60.seconds,
+        output_limit: 16 * 1024,
+      )
+      if !result.success? && postmaster_identity(previous)
+        raise Error.new("PostgreSQL #{PREVIOUS_MAJOR} on #{previous} did not stop " \
+                        "for the upgrade; data was preserved")
+      end
+    end
+
+    # Whether the previous cluster has data checksums, as its control file says.
+    private def data_checksums?(previous : String) : Bool
+      result = ProcessRunner.run(
+        [@toolchain.previous_pg_controldata, "-D", previous],
+        env: @toolchain.environment,
+        timeout: 15.seconds,
+        output_limit: 16 * 1024,
+      )
+      version = result.stdout.match(/^Data page checksum version:\s+(\d+)$/m) if result.success?
+      unless version
+        raise UpgradeFailed.new("could not read the control file of #{previous}; " \
+                                "data was preserved")
+      end
+      version[1] != "0"
+    end
+
+    # Cloning shares the previous cluster's blocks copy-on-write, so the
+    # upgrade is fast and costs no space until either cluster writes; a volume
+    # that cannot clone gets a copy. pg_upgrade's --check proves the choice.
+    private def upgrade_mode(previous : String, staging : String) : String
+      modes = {% if flag?(:darwin) %} ["--clone", "--copy"] {% else %} ["--copy"] {% end %}
+      modes.each do |mode|
+        return mode if run_pg_upgrade(previous, staging, ["--check", mode]).success?
+      end
+      check = run_pg_upgrade(previous, staging, ["--check", modes.last])
+      log = File.join(@paths.logs_dir, "postgres-upgrade.log")
+      ensure_private_file_parent(log)
+      atomic_private_write(log, "#{check.stdout}#{check.stderr}")
+      raise UpgradeFailed.new(
+        "Latte cannot upgrade its databases from PostgreSQL #{PREVIOUS_MAJOR} to #{MAJOR}: " \
+        "pg_upgrade's check failed, and #{previous} was preserved unchanged. " \
+        "Its report is in #{log}.")
+    end
+
+    private def run_pg_upgrade(previous : String, staging : String,
+                               options : Array(String)) : ProcessResult
+      ProcessRunner.run(
+        [@toolchain.pg_upgrade, "--old-datadir", previous, "--new-datadir", staging,
+         "--old-bindir", @toolchain.previous_postgres_bindir,
+         "--new-bindir", @toolchain.postgres_bindir,
+         "--username", ADMIN_USER, "--socketdir", @socket_directory] + options,
+        env: @toolchain.environment({"PGPASSFILE" => admin_passfile}),
+        chdir: @socket_directory,
+        timeout: UPGRADE_TIMEOUT,
+        output_limit: 256 * 1024,
+      )
+    end
+
+    # pg_upgrade leaves a script that deletes the previous cluster in its
+    # working directory. Latte never runs it: the user deletes that cluster.
+    private def delete_old_cluster_script : Nil
+      script = File.join(@socket_directory, "delete_old_cluster.sh")
+      File.delete(script) if File.file?(script)
+    end
+
+    # The extension updates pg_upgrade asked for, run once the upgraded
+    # cluster has started.
+    private def extension_updates_path : String
+      File.join(File.dirname(@data_directory), "update_extensions.sql")
+    end
+
+    private def apply_extension_updates! : Nil
+      path = extension_updates_path
+      return unless File.file?(path)
+      run_admin_psql(File.read(path))
+      File.delete(path)
+    end
+
+    private def remove_owned_directory(path : String) : Nil
+      info = File.info?(path, follow_symlinks: false)
+      return unless info
+      if info.symlink? || !info.directory?
+        raise OwnershipError.new("#{path} is not a private directory")
+      end
+      StateSecurity.validate_owned_directory(path)
+      FileUtils.rm_rf(path)
     end
 
     private def ensure_configuration! : Nil
@@ -827,8 +1034,8 @@ module Caramel::Latte
     end
 
     # ameba:disable Metrics/CyclomaticComplexity -- verifies each postmaster.pid field first
-    private def postmaster_identity : PostmasterIdentity?
-      pid, postmaster_start = postmaster_record || return
+    private def postmaster_identity(directory : String = @data_directory) : PostmasterIdentity?
+      pid, postmaster_start = postmaster_record(directory) || return
       return unless Process.exists?(pid)
       ps = File.exists?("/bin/ps") ? "/bin/ps" : "/usr/bin/ps"
       result = ProcessRunner.run(
@@ -848,8 +1055,8 @@ module Caramel::Latte
       # identify it.
       executable, separator, arguments = fields[6].partition(" -D ")
       return if separator.empty? || !executable.ends_with?("/bin/postgres")
-      return unless arguments == @data_directory || arguments.starts_with?("#{@data_directory} ")
-      PostmasterIdentity.new(pid, @data_directory, postmaster_start)
+      return unless arguments == directory || arguments.starts_with?("#{directory} ")
+      PostmasterIdentity.new(pid, directory, postmaster_start)
     rescue ex : OwnershipError
       raise ex
     rescue
@@ -859,8 +1066,8 @@ module Caramel::Latte
     # The PID and start epoch in a well-formed postmaster.pid for this data directory, nil when
     # the file is missing or malformed. Refuses a file this user does not privately own.
     # ameba:disable Metrics/CyclomaticComplexity -- verifies each postmaster.pid field first
-    private def postmaster_record : {Int64, Int64}?
-      pid_file = File.join(@data_directory, "postmaster.pid")
+    private def postmaster_record(directory : String = @data_directory) : {Int64, Int64}?
+      pid_file = File.join(directory, "postmaster.pid")
       info = File.info?(pid_file, follow_symlinks: false)
       return unless info
       raise OwnershipError.new("managed PostgreSQL PID file is a symlink") if info.symlink?
@@ -870,7 +1077,7 @@ module Caramel::Latte
       end
       raise OwnershipError.new("managed PostgreSQL PID file must be private") if shared?(info)
       pid_lines = File.read(pid_file).lines.map(&.strip)
-      return if pid_lines.size < 3 || pid_lines[1] != @data_directory
+      return if pid_lines.size < 3 || pid_lines[1] != directory
       pid = pid_lines[0].to_i64?
       return unless pid && pid > 1
       postmaster_start = pid_lines[2].to_i64?
@@ -884,11 +1091,11 @@ module Caramel::Latte
 
     # A crash leaves postmaster.pid naming a process that is gone. Moves that file aside so
     # PostgreSQL recovers; a malformed file or a live PID stays for the refusal.
-    private def move_stale_pid_file! : Nil
-      pid, _ = postmaster_record || return
+    private def move_stale_pid_file!(directory : String = @data_directory) : Nil
+      pid, _ = postmaster_record(directory) || return
       return if Process.exists?(pid)
-      pid_file = File.join(@data_directory, "postmaster.pid")
-      moved = Postgres.unused_stale_path(File.dirname(@data_directory), Time.utc.to_unix, pid)
+      pid_file = File.join(directory, "postmaster.pid")
+      moved = Postgres.unused_stale_path(File.dirname(directory), Time.utc.to_unix, pid)
       File.rename(pid_file, moved)
       STDERR.puts("Latte PostgreSQL: PID #{pid} in #{pid_file} is not running; " \
                   "moved the file to #{moved} so PostgreSQL recovers")
@@ -907,16 +1114,16 @@ module Caramel::Latte
       candidate
     end
 
-    private def unverified_pid_message : String
-      pid_file = File.join(@data_directory, "postmaster.pid")
+    private def unverified_pid_message(directory : String = @data_directory) : String
+      pid_file = File.join(directory, "postmaster.pid")
       prefix = "managed PostgreSQL has an unverified postmaster PID; data was preserved. "
-      if record = postmaster_record
+      if record = postmaster_record(directory)
         pid = record[0]
         "#{prefix}#{pid_file} names PID #{pid}, which is running but is not this data " \
-        "directory's postmaster. If it is a PostgreSQL you started on #{@data_directory}, " \
+        "directory's postmaster. If it is a PostgreSQL you started on #{directory}, " \
         "stop it; otherwise move #{pid_file} aside. Then start the services again."
       else
-        "#{prefix}#{pid_file} does not name a postmaster for #{@data_directory}. If no " \
+        "#{prefix}#{pid_file} does not name a postmaster for #{directory}. If no " \
         "PostgreSQL runs on that directory, move the file aside, then start the services again."
       end
     end
