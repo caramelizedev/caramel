@@ -295,6 +295,35 @@ module SugarSpec
     [pids.receive, pids.receive].uniq.size.should eq(2)
   end
 
+  # Runs *hold* in a transaction on one pool connection, then the block in a transaction on
+  # another while the first is still open, and ends the first once the block returns.
+  def self.while_held(hold : Proc, &) : Nil
+    held = Channel(Exception?).new(1)
+    release = Channel(Nil).new(1)
+    done = Channel(Nil).new
+    spawn do
+      begin
+        SugarORM::Repo.transaction do
+          hold.call
+          held.send(nil)
+          release.receive
+        end
+      rescue ex
+        held.send(ex)
+      end
+      done.send(nil)
+    end
+    if error = held.receive
+      raise error
+    end
+    begin
+      SugarORM::Repo.transaction { yield }
+    ensure
+      release.send(nil)
+      done.receive
+    end
+  end
+
   def self.backend_pid : Int32
     SugarORM.sql("SELECT pg_backend_pid() AS pid", as: {pid: Int32}).first[:pid]
   end
@@ -1111,6 +1140,56 @@ describe "SugarORM with PostgreSQL" do
       second = -> { seen << SugarSpec::Team.query.lock.find!(team.id).seats }
       SugarSpec.contend(owner, first, second, rollback: true)
       seen.should eq([5])
+    end
+  end
+
+  it "writes each lock strength and wait, and refuses an unknown one" do
+    query = SugarSpec::Team.query.order_by(:id).limit(1)
+    query.lock.to_sql.should end_with(" LIMIT 1 FOR UPDATE")
+    skipping = query.lock(:no_key_update, :skip_locked)
+    skipping.to_sql.should end_with(" FOR NO KEY UPDATE SKIP LOCKED")
+    query.lock(:share, wait: :nowait).to_sql.should end_with(" FOR SHARE NOWAIT")
+    SugarSpec::Team.query.lock(:key_share).to_sql.should end_with(" FOR KEY SHARE")
+    expect_raises(ArgumentError, "lock strength must be :update, :no_key_update, :share or " \
+                                 ":key_share, not :exclusive") do
+      query.lock(:exclusive)
+    end
+    expect_raises(ArgumentError, "lock wait must be :wait, :nowait or :skip_locked, not :skip") do
+      query.lock(wait: :skip)
+    end
+  end
+
+  it "skips a row another transaction holds, or raises LockNotAvailable without waiting" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      first = SugarSpec::Team.create!(name: "Acme")
+      second = SugarSpec::Team.create!(name: "Brew")
+      queue = SugarSpec::Team.query.order_by(:id).limit(1)
+      claimed = [] of Int64
+      SugarSpec.while_held(-> { claimed << queue.lock(wait: :skip_locked).first!.id }) do
+        claimed << queue.lock(wait: :skip_locked).first!.id
+        error = expect_raises(SugarORM::LockNotAvailable) do
+          SugarSpec::Team.query.lock(wait: :nowait).find!(first.id)
+        end
+        error.cause.should be_a(PQ::PQError)
+      end
+      claimed.should eq([first.id, second.id])
+    end
+  end
+
+  it "lets a child row reference a parent locked FOR NO KEY UPDATE, but not FOR UPDATE" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      team = SugarSpec::Team.create!(name: "Acme")
+      insert = ->(email : String) do
+        SugarORM.sql_exec("SET LOCAL lock_timeout = '200ms'")
+        SugarSpec::User.create!(email: email, team_id: team.id)
+      end
+      SugarSpec.while_held(-> { SugarSpec::Team.query.lock(:no_key_update).find!(team.id) }) do
+        insert.call("one@caramel.dev")
+      end
+      SugarSpec.while_held(-> { SugarSpec::Team.query.lock.find!(team.id) }) do
+        expect_raises(SugarORM::LockNotAvailable) { insert.call("two@caramel.dev") }
+      end
+      SugarSpec::User.query.to_a.map(&.email).should eq(["one@caramel.dev"])
     end
   end
 

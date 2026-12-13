@@ -31,6 +31,7 @@ Caramel follows semantic versioning. During 0.x a minor release may break compat
 - Caramel now requires crystal-pg 0.32.0, which closes result sets that a read leaves early and decodes PostgreSQL range columns. In an application, run `frappe shards update pg`, then `frappe setup`. Code that reads `PQ::ConnInfo#sslmode` gets a `PQ::SSLMode` where it got a Symbol.
 - Latte now runs Caddy 2.11.9, with the bug and security fixes of its 2.11.5 to 2.11.9 releases, and CoreDNS 1.15.0. Installing this release sets up a new toolchain directory with the new CoreDNS; nothing else changes.
 - `frappe new` writes htmx 4.0.2, with the fixes of its 4.0.1 and 4.0.2 releases. An existing application keeps its own copy under `public/assets/`; to take the new one, copy `vendor/htmx/htmx-4.0.2.min.js` from Caramel's repository to `public/assets/` and `app/assets/vendor/`, change the name in the layout's script tag, and delete the old file.
+- SugarORM: `lock` takes a strength and a wait: `lock(:no_key_update)`, `lock(:share)` and `lock(:key_share)` lock `FOR NO KEY UPDATE`, `FOR SHARE` and `FOR KEY SHARE`, and `lock(wait: :skip_locked)` and `lock(wait: :nowait)` add `SKIP LOCKED` and `NOWAIT`. `lock` alone is `FOR UPDATE`, as before. A lock that is not free under `NOWAIT` or a `lock_timeout` (SQLSTATE 55P03) raises `SugarORM::LockNotAvailable`, which `Repo.transaction(retries:)` does not retry ([ADR 0007](docs/decisions/0007-sugarorm.md)).
 
 ## 0.23.0 - 2026-11-08
 
