@@ -10,7 +10,7 @@ private HOST = HTTP::Headers{"Host" => "bookshelf.caramel"}
 private MANIFEST = <<-YAML
   version: 1
   name: bookshelf
-  postgresql_major: 18
+  postgresql_major: 19
   extensions: []
   domain_suffix: caramel
   YAML
