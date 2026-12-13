@@ -31,6 +31,8 @@ Caramel follows semantic versioning. During 0.x a minor release may break compat
 - Caramel now requires crystal-pg 0.32.0, which closes result sets that a read leaves early and decodes PostgreSQL range columns. In an application, run `frappe shards update pg`, then `frappe setup`. Code that reads `PQ::ConnInfo#sslmode` gets a `PQ::SSLMode` where it got a Symbol.
 - Latte now runs Caddy 2.11.9, with the bug and security fixes of its 2.11.5 to 2.11.9 releases, and CoreDNS 1.15.0. Installing this release sets up a new toolchain directory with the new CoreDNS; nothing else changes.
 - `frappe new` writes htmx 4.0.2, with the fixes of its 4.0.1 and 4.0.2 releases. An existing application keeps its own copy under `public/assets/`; to take the new one, copy `vendor/htmx/htmx-4.0.2.min.js` from Caramel's repository to `public/assets/` and `app/assets/vendor/`, change the name in the layout's script tag, and delete the old file.
+- SugarORM: `index` takes `where:`, a SQL condition, for a partial index, as in `index :email, unique: true, where: "deleted_at IS NULL"` for an address unique among live rows. Its name ends in `_where_` and a digest of the condition, so `frappe db diff` builds a new index when the condition changes and drops the old one afterwards. A partial unique index maps its violation to the field as any unique index does, and is no `upsert` target. Indexes over an expression, such as `lower(email)`, are still not declared ([ADR 0008](docs/decisions/0008-migrations.md)).
+- **Breaking:** the schema document an application prints for `frappe db diff` is version 4, so Frappé and the application's `caramel` shard must come from the same release; a mismatch stops with `unsupported schema document version`.
 
 ## 0.23.0 - 2026-11-08
 

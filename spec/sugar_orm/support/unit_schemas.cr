@@ -132,6 +132,19 @@ module SugarUnit
     end
   end
 
+  struct Login < SugarORM::Schema
+    schema "unit_logins" do
+      field id : Int64, primary: true
+      field email : String
+      field deleted_at : Time?
+      field ccccccccccccccccccccccccccccccccccccccccccc : Int32 = 0
+      index :email, unique: true, where: "deleted_at IS NULL"
+      index :email
+      index :deleted_at, where: "deleted_at IS NOT NULL"
+      index :ccccccccccccccccccccccccccccccccccccccccccc, where: "true"
+    end
+  end
+
   # Three indexes whose names are 62, 63 and 64 bytes: `index_unit_bounds_on_` is 21.
   struct Bound < SugarORM::Schema
     schema "unit_bounds" do
