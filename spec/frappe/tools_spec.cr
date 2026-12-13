@@ -5,7 +5,7 @@ require "../../src/frappe/tools"
 private ENVIRONMENT = <<-YAML
   version: 1
   name: bookshelf
-  postgresql_major: 18
+  postgresql_major: 19
   extensions: []
   domain_suffix: test
   YAML

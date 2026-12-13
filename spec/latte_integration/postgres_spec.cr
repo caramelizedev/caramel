@@ -77,7 +77,7 @@ private def retarget(url : String, from : String, to : String) : String
 end
 
 describe "Latte managed PostgreSQL" do
-  it "uses PostgreSQL 18, UTF8/UTC, no TCP listener, and a fixed connection cap" do
+  it "uses PostgreSQL 19, UTF8/UTC, no TCP listener, and a fixed connection cap" do
     service.running?.should be_true
     service.ready?.should be_true
     setting = ->(name : String) { admin.call("SELECT current_setting('#{name}');") }
@@ -86,7 +86,7 @@ describe "Latte managed PostgreSQL" do
     limit = "SELECT rolconnlimit FROM pg_roles WHERE rolname = current_user"
     db = open_database(credentials.development_migration, 1)
     begin
-      db.query_one("SELECT current_setting('server_version') LIKE '18.6%'", as: Bool).should be_true
+      db.query_one("SELECT current_setting('server_version') LIKE '19.0%'", as: Bool).should be_true
       db.query_one(encoding, as: String).should eq("UTF8")
       db.query_one("SHOW timezone", as: String).should eq("UTC")
       db.query_one("SELECT current_setting('listen_addresses')", as: String).should eq("")
@@ -250,7 +250,7 @@ describe "Latte managed PostgreSQL" do
     service.stop
     data = paths.postgres_data(Caramel::Latte::Postgres::MAJOR)
     pid_file = File.join(data, "postmaster.pid")
-    # The same PostgreSQL 18 build at another path, as another toolchain release has it.
+    # The same PostgreSQL 19 build at another path, as another toolchain release has it.
     other = File.join(root, "other-toolchain/bin/postgres")
     Dir.mkdir_p(File.dirname(other), 0o700)
     File.symlink(toolchain.postgres, other) unless File.symlink?(other)
