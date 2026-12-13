@@ -7,7 +7,7 @@ module Caramel::Checks
   # answers on its socket, and exits 0 on SIGTERM.
   class FrappeProjectBuild::ProductionArtifact
     FAILED   = "production artifact assertion failed"
-    POSTGRES = "postgres:18-alpine"
+    POSTGRES = "postgres:19-alpine"
     UBUNTU   = "ubuntu:24.04"
     DATABASE = "bookshelf"
     OWNER    = "bookshelf_owner"

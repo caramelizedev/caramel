@@ -6,11 +6,15 @@ module Caramel::Latte
   # through PATH: this prevents an unrelated Herd/Homebrew installation from
   # becoming the owner of a managed service.
   class Toolchain
-    POSTGRES_VERSION = "18.6"
-    POSTGRES_MAJOR   = 18
-    CADDY_VERSION    = "2.11.9"
-    COREDNS_VERSION  = "1.15.0"
-    OPENSSL_VERSION  = "3.6.5"
+    POSTGRES_VERSION = "19.0"
+    POSTGRES_MAJOR   = 19
+    # The previous major's server stays in the toolchain so that Latte can
+    # pg_upgrade a cluster an earlier release left (ADR 0016).
+    PREVIOUS_POSTGRES_VERSION = "18.7"
+    PREVIOUS_POSTGRES_MAJOR   = 18
+    CADDY_VERSION             = "2.11.9"
+    COREDNS_VERSION           = "1.15.0"
+    OPENSSL_VERSION           = "3.6.5"
 
     class Unavailable < Exception
     end
@@ -133,6 +137,34 @@ module Caramel::Latte
       executable("data/installs/conda-postgresql/#{POSTGRES_VERSION}/bin/pg_config")
     end
 
+    def pg_upgrade : String
+      executable("data/installs/conda-postgresql/#{POSTGRES_VERSION}/bin/pg_upgrade")
+    end
+
+    # The directory of this major's server programs, as pg_upgrade's
+    # --new-bindir takes it.
+    def postgres_bindir : String
+      File.dirname(postgres)
+    end
+
+    # The directory of the previous major's server programs, for pg_upgrade's
+    # --old-bindir. Each program pg_upgrade runs from it is checked as any
+    # managed executable is.
+    def previous_postgres_bindir : String
+      %w[postgres pg_ctl pg_controldata].each do |name|
+        executable("data/installs/conda-postgresql/#{PREVIOUS_POSTGRES_VERSION}/bin/#{name}")
+      end
+      File.dirname(previous_pg_ctl)
+    end
+
+    def previous_pg_ctl : String
+      executable("data/installs/conda-postgresql/#{PREVIOUS_POSTGRES_VERSION}/bin/pg_ctl")
+    end
+
+    def previous_pg_controldata : String
+      executable("data/installs/conda-postgresql/#{PREVIOUS_POSTGRES_VERSION}/bin/pg_controldata")
+    end
+
     def openssl : String
       executable("data/installs/conda-openssl/#{OPENSSL_VERSION}/bin/openssl")
     end
@@ -188,6 +220,21 @@ module Caramel::Latte
       raise VersionMismatch.new(POSTGRES_MAJOR, actual_major, expected, actual)
     end
 
+    # Checks the previous major's server that the pg_upgrade step runs.
+    def verify_previous_postgres_version! : String
+      result = ProcessRunner.run(
+        [File.join(previous_postgres_bindir, "postgres"), "--version"],
+        env: environment,
+        timeout: 5.seconds,
+        output_limit: 4 * 1024,
+      )
+      actual = parse_version("#{result.stdout}\n#{result.stderr}") rescue nil
+      return actual if result.success? && actual && actual == PREVIOUS_POSTGRES_VERSION
+      actual_major = actual.try { |value| major_of_version(value) }
+      raise VersionMismatch.new(PREVIOUS_POSTGRES_MAJOR, actual_major,
+        PREVIOUS_POSTGRES_VERSION, actual)
+    end
+
     def verify_postgres_major!(expected : Int32 = POSTGRES_MAJOR) : Int32
       actual_version = verify_postgres_version!(POSTGRES_VERSION)
       actual = parse_major(actual_version)
@@ -232,6 +279,7 @@ module Caramel::Latte
       when :pg_dump    then pg_dump
       when :pg_restore then pg_restore
       when :pg_config  then pg_config
+      when :pg_upgrade then pg_upgrade
       when :openssl    then openssl
       when :caddy      then caddy
       when :coredns    then coredns
