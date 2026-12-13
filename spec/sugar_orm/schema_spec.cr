@@ -166,6 +166,35 @@ describe SugarORM::Schema do
     ])
   end
 
+  it "stores an enum field as text and checks it against a name that follows the members" do
+    desk = SugarUnit::Desk.__sugar_table
+    desk.columns.should eq([
+      Catalog::Column.new("id", "bigint", false, nil, primary: true, identity: true),
+      Catalog::Column.new("mood", "text", false, nil),
+      Catalog::Column.new("last_mood", "text", true, nil),
+    ])
+    mood, last_mood = desk.checks
+    mood.name.should match(/\Acheck_unit_desks_mood_\d+\z/)
+    mood.expression.should eq(%("mood" IN ('Calm', 'Busy')))
+    last_mood.expression.should eq(%("last_mood" IN ('Calm', 'Busy')))
+    digest = mood.name.lchop("check_unit_desks_mood_")
+    last_mood.name.should eq("check_unit_desks_last_mood_#{digest}")
+
+    later = SugarUnit::LaterDesk.__sugar_table.checks.first
+    later.expression.should eq(%("mood" IN ('Calm', 'Busy', 'Away')))
+    later.name.should match(/\Acheck_unit_desks_later_mood_\d+\z/)
+    later.name.lchop("check_unit_desks_later_mood_").should_not eq(digest)
+
+    SugarORM::EnumText(SugarUnit::Mood).sql_type.should eq("text")
+    SugarORM::EnumText(SugarUnit::Mood).encode(SugarUnit::Mood::Busy).should eq("Busy")
+    SugarORM::EnumText(SugarUnit::Mood).decode("Busy").should eq(SugarUnit::Mood::Busy)
+    ["busy", "BUSY", "1", "", " Busy"].each do |text|
+      expect_raises(ArgumentError, "is not a member of SugarUnit::Mood") do
+        SugarORM::EnumText(SugarUnit::Mood).decode(text)
+      end
+    end
+  end
+
   it "declares every concrete schema in the program, sorted by table name" do
     names = Catalog.declared.map(&.name)
     names.should eq(names.sort)

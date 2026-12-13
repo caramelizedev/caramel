@@ -32,6 +32,7 @@ An application needs pure schemas, association safety at compile time, explicit 
 20. **`rest` is a query's complement.** Its conditions become one `IS NOT TRUE`, so the rows a query matches and the rows its `rest` matches are every row; it refuses joins, a limit and an offset.
 21. **A band names a range of a numeric field once.** `band copies, scarce: 1..3, plenty: 4..` makes an enum keyword `where` takes; bands of one field may not overlap.
 22. **`Repo.insert_all` writes many insert changesets of one class in one statement per set of columns.** Each is validated as an insert is, none is written when one is invalid, and each column travels as one array through `unnest`.
+23. **An enum field stores its member's name as text, behind a check that lists the members.** The check's name ends in a digest of the members, so a changed list replaces it; a `@[Flags]` enum and a default fail compilation.
 
 ## Reasons
 
@@ -60,6 +61,7 @@ An application needs pure schemas, association safety at compile time, explicit 
 - The words are top-level methods, as `puts` is, so a query reads the same in an action, a spec or a script; a class's own method of the same name wins inside that class.
 - `not` keeps the rows with no value by default, as `IS DISTINCT FROM` does; SQL's `<>` drops them without saying so.
 - Rejected: operator hashes (`{not: …}`), which accept their keys in any order, and block predicates (`where { copies > 3 }`), where Crystal cannot refuse `&&` or `||` between two conditions, so half of one is dropped silently.
+- An enum's name survives reordering its members, where its number does not, and reads plainly in SQL. Rejected: a PostgreSQL enum type, which needs its own migrations and cannot drop a value. The derived check's name carries the members because an expression check is compared by name only. Removing a member rows still hold stops the migration at the check's validation: the differ reads the catalog, not the rows, and the new check already refuses that member in new rows.
 - Rejected: keeping `where_null` and `where_in`; `where(field: nil)` and `where(<belongs_to>: parent)` say the same in the one `where`.
 - `IS NOT TRUE` keeps the rows where a condition is NULL; `NOT` would leave them out of both halves.
 - A range named once cannot drift between the queries that use it; an overlap would put one value in two bands.

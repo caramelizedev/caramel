@@ -169,10 +169,39 @@ module SugarORM
             {% written = type %}
             {% scalar = type.stringify.gsub(/\A::/, "") %}
           {% end %}
+          {% enum_type = !codec && written && !sql_types[scalar] ? written.resolve? : nil %}
+          {% if enum_type && enum_type < ::Enum %}
+            {% if enum_type.annotation(Flags) %}
+              {% problem = "Field '#{name.id}' is the @[Flags] enum #{enum_type}, " +
+                           "whose value can be several members at once.\n" +
+                           "Remediation: store one member per field, " +
+                           "or write a codec for the flags." %}
+              {% declaration.raise problem + declaration_at %}
+            {% end %}
+            {% unless declaration.value.is_a?(Nop) %}
+              {% problem = "Enum field '#{name.id}' takes no default.\n" +
+                           "Remediation: set the member in a changeset." %}
+              {% declaration.raise problem + declaration_at %}
+            {% end %}
+            {% codec = parse_type("::SugarORM::EnumText(::#{enum_type})") %}
+            {% member_names = enum_type.constants.map(&.stringify) %}
+            {% digest = 5381 %}
+            {% for character in member_names.join(",").chars %}
+              {% digest = (digest * 33 + character.ord) % 1000003 %}
+            {% end %}
+            {% quoted = member_names.map { |member| "'#{member.id}'" }.join(", ") %}
+            {% check_declarations << {
+                 node:       statement,
+                 suffix:     "#{name.id}_#{digest}",
+                 column:     nil,
+                 range:      nil,
+                 expression: "\"#{name.id}\" IN (#{quoted.id})",
+               } %}
+          {% end %}
           {% unless (codec && scalar) || sql_types[scalar] %}
             {% problem = "Unsupported type `#{type}` for field '#{name.id}'.\n" +
-                         "Supported: String, Int32, Int64, UUID, Bool, Float64 and Time, " +
-                         "each optionally nilable (`String?`).\n" +
+                         "Supported: String, Int32, Int64, UUID, Bool, Float64, Time " +
+                         "and enums, each optionally nilable (`String?`).\n" +
                          "Remediation: declare `field #{name.id} : String` " +
                          "(or another supported type), or store the type through a codec: " +
                          "`field #{name.id} : #{type}, codec: SomeCodec`." %}
