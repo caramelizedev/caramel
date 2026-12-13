@@ -1114,6 +1114,60 @@ describe "SugarORM with PostgreSQL" do
     end
   end
 
+  it "updates every matching row in one statement, and sets updated_at" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      acme = SugarSpec::Team.create!(name: "Acme", billing_email: "pay@acme.test")
+      SugarSpec::Team.create!(name: "Brew", billing_email: "pay@brew.test", archived: true)
+      SugarORM.sql_exec("UPDATE sugar_teams SET updated_at = now() - interval '1 day'")
+      updated = 0_i64
+      statements = SugarSpec.statements do
+        updated = SugarSpec::Team.query.where(archived: false)
+          .update_all(seats: 9, billing_email: nil)
+      end
+      updated.should eq(1)
+      statements.should eq(1)
+      teams = SugarSpec::Team.query.order_by(:name).to_a
+      teams.map { |team| {team.seats, team.billing_email} }
+        .should eq([{9, nil}, {5, "pay@brew.test"}])
+      fresh = SugarSpec::Team.query.where(updated_at: (Time.utc - 1.hour)..).to_a.map(&.id)
+      fresh.should eq([acme.id])
+      SugarSpec::Team.query.where(name: "None").update_all(seats: 1).should eq(0)
+    end
+  end
+
+  it "counts the version up in update_all, so a changeset loaded before it is stale" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      stored = SugarSpec::Sale.create!(tea_id: 1_i64, sold: 1)
+      SugarSpec::Sale.query.where(id: stored.id).update_all(sold: 4).should eq(1)
+      SugarSpec::Sale.query.find!(stored.id).lock_version.should eq(1)
+      late = SugarSpec::Sale::Count.new(stored, sold: 2)
+      SugarORM::Repo.update(late)
+      late.stale?.should be_true
+    end
+  end
+
+  it "refuses update_all with no field, a lock, a limit or a join, and raises a constraint" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      SugarSpec::Team.create!(name: "Acme")
+      SugarSpec::Team.create!(name: "Brew")
+      teams = SugarSpec::Team.query
+      expect_raises(ArgumentError, "update_all takes at least one field to set") do
+        teams.update_all
+      end
+      expect_raises(ArgumentError, "update_all does not lock rows") do
+        teams.lock.update_all(seats: 1)
+      end
+      expect_raises(ArgumentError, "update_all updates every matching row; remove limit") do
+        teams.order_by(:id).limit(1).update_all(seats: 1)
+      end
+      expect_raises(ArgumentError, "update_all updates one table") do
+        SugarSpec::User.query.joins(:team).update_all(email: "x@caramel.dev")
+      end
+      expect_raises(SugarORM::UniqueViolation) { teams.update_all(name: "Same") }
+      teams.order_by(:name).to_a.map(&.name).should eq(["Acme", "Brew"])
+    end
+  end
+
   it "rejects an update of a record that changed since it was loaded" do
     SugarSpec.with_tables(owner_url, runtime_url) do
       stored = SugarSpec::Sale.create!(tea_id: 1_i64, sold: 1)
