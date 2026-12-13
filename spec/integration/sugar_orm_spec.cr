@@ -1114,6 +1114,43 @@ describe "SugarORM with PostgreSQL" do
     end
   end
 
+  it "keeps the rows either query matches with or, and ANDs what follows" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      SugarSpec::Team.create!(name: "Acme", seats: 3)
+      SugarSpec::Team.create!(name: "Brew", seats: 8, archived: true)
+      SugarSpec::Team.create!(name: "Cask", seats: 8, billing_email: "pay@cask.test")
+      SugarSpec::Team.create!(name: "Dram", seats: 8)
+      teams = SugarSpec::Team.query
+      names = ->(query : SugarSpec::Team::QueryOf(NamedTuple())) do
+        query.order_by(:name).to_a.map(&.name)
+      end
+      either = teams.where("seats < ?", 5).or(teams.where(archived: true))
+      either.to_sql.should end_with(%(WHERE ((((seats < $1))) OR (("archived" = $2)))))
+      either.where(seats: 8).to_sql.should end_with(%(("archived" = $2)\)\) AND "seats" = $3))
+      names.call(either).should eq(["Acme", "Brew"])
+      names.call(either.where(seats: 8)).should eq(["Brew"])
+      names.call(either.rest).should eq(["Cask", "Dram"])
+      no_email = teams.where(billing_email: nil, seats: 8).or(teams.where(name: "Cask"))
+      names.call(no_email).should eq(["Brew", "Cask", "Dram"])
+      names.call(teams.where(name: "Acme").or(teams.where(name: "Dram").or(teams.where(seats: 3))))
+        .should eq(["Acme", "Dram"])
+    end
+  end
+
+  it "refuses an or without conditions, or whose other query orders, limits, joins or locks" do
+    teams = SugarSpec::Team.query
+    acme = teams.where(name: "Acme")
+    expect_raises(ArgumentError, "or takes a query with conditions") { teams.or(acme) }
+    expect_raises(ArgumentError, "or takes a query with conditions to add") { acme.or(teams) }
+    expect_raises(ArgumentError, "or takes a query without limit or offset") do
+      acme.limit(1).or(acme)
+    end
+    message = "or adds only the other query's conditions"
+    expect_raises(ArgumentError, message) { acme.or(acme.order_by(:name)) }
+    expect_raises(ArgumentError, message) { acme.or(acme.limit(1)) }
+    expect_raises(ArgumentError, message) { acme.or(acme.lock) }
+  end
+
   it "rejects an update of a record that changed since it was loaded" do
     SugarSpec.with_tables(owner_url, runtime_url) do
       stored = SugarSpec::Sale.create!(tea_id: 1_i64, sold: 1)
