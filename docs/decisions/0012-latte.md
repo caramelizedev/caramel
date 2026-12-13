@@ -10,7 +10,7 @@ Latte has to run the shared services of local development, watch sources, give i
 
 ## Decision
 
-1. **Latte is a per-user supervisor of shared services.** One daemon per user runs one PostgreSQL 18 cluster, CoreDNS and Caddy for every project. The daemon owns processes and databases and carries no agent protocol state: Frappé commands stay one-shot processes.
+1. **Latte is a per-user supervisor of shared services.** One daemon per user runs one PostgreSQL cluster of the pinned major (19 today), CoreDNS and Caddy for every project. The daemon owns processes and databases and carries no agent protocol state: Frappé commands stay one-shot processes.
 2. **Applications run under terminal-owned `frappe dev` sessions, not under Latte.** A session stops when its terminal does.
 3. **The services outlive the daemon.** The next daemon adopts them, and adopts a process only after identifying it as its own service. It refuses when the identification is ambiguous.
 4. **Latte starts on demand, and the login item is opt-in.** The login item does not ask launchd to keep Latte alive. Frappé never starts a daemon for a state root someone set explicitly: checks and fixtures run their own.
