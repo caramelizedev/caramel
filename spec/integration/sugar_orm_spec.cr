@@ -1077,6 +1077,60 @@ describe "SugarORM with PostgreSQL" do
     end
   end
 
+  it "opens a transaction at the isolation level it is given, before the block's first statement" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      level = {level: String}
+      show = "SELECT current_setting('transaction_isolation') AS level"
+      SugarORM::Repo.transaction { SugarORM.sql(show, as: level).first[:level] }
+        .should eq("read committed")
+      {repeatable_read: "repeatable read", serializable: "serializable"}.each do |name, shown|
+        read = SugarORM::Repo.transaction(isolation: name) do
+          SugarORM.sql(show, as: level).first[:level]
+        end
+        read.should eq(shown)
+      end
+      SugarSpec.statements do
+        SugarORM::Repo.transaction(isolation: :serializable, read_only: true) do
+          SugarSpec::Team.query.count
+        end
+      end.should eq(1)
+      expect_raises(ArgumentError, "isolation must be :read_committed, :repeatable_read or " \
+                                   ":serializable, not :snapshot") do
+        SugarORM::Repo.transaction(isolation: :snapshot) { }
+      end
+    end
+  end
+
+  it "keeps a savepoint at its transaction's level, and refuses another" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      SugarORM::Repo.transaction(isolation: :serializable) do
+        SugarORM::Repo.transaction(isolation: :serializable) { SugarSpec::Team.create!(name: "A") }
+        message = "Repo.transaction(isolation: :repeatable_read) runs inside a transaction " \
+                  "at serializable"
+        expect_raises(ArgumentError, message) do
+          SugarORM::Repo.transaction(isolation: :repeatable_read) { }
+        end
+      end
+      SugarSpec::Team.query.count.should eq(1)
+    end
+  end
+
+  it "refuses writes in a read-only transaction, or only in a read-only savepoint" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      expect_raises(PQ::PQError, "cannot execute INSERT in a read-only transaction") do
+        SugarORM::Repo.transaction(read_only: true) { SugarSpec::Team.create!(name: "A") }
+      end
+      SugarORM::Repo.transaction do
+        SugarSpec::Team.create!(name: "B")
+        expect_raises(PQ::PQError, "cannot execute DELETE in a read-only transaction") do
+          SugarORM::Repo.transaction(read_only: true) { SugarSpec::Team.query.delete_all }
+        end
+        SugarSpec::Team.create!(name: "C")
+      end
+      SugarSpec::Team.query.order_by(:name).to_a.map(&.name).should eq(["B", "C"])
+    end
+  end
+
   it "refuses to lock outside a transaction and to count through a lock" do
     SugarSpec.with_tables(owner_url, runtime_url) do
       team = SugarSpec::Team.create!(name: "Acme")
