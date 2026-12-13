@@ -1114,6 +1114,43 @@ describe "SugarORM with PostgreSQL" do
     end
   end
 
+  it "keeps the parents that have, or lack, a child a query matches" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      acme = SugarSpec::Team.create!(name: "Acme")
+      brew = SugarSpec::Team.create!(name: "Brew")
+      SugarSpec::Team.create!(name: "Cask")
+      SugarSpec::User.create!(email: "ann@acme.test", team_id: acme.id)
+      SugarSpec::User.create!(email: "bo@brew.test", team_id: brew.id)
+      SugarSpec::Profile.create!(bio: "Roasters", team_id: brew.id)
+      teams = SugarSpec::Team.query.order_by(:name)
+      names = ->(query : SugarSpec::Team::QueryOf(NamedTuple())) { query.to_a.map(&.name) }
+      names.call(teams.where(users: SugarSpec::User.query)).should eq(["Acme", "Brew"])
+      names.call(teams.where(users: not(SugarSpec::User.query))).should eq(["Cask"])
+      acme_users = SugarSpec::User.query.where(email: "ann@acme.test")
+      names.call(teams.where(users: acme_users)).should eq(["Acme"])
+      names.call(teams.where(users: not(acme_users), profile: SugarSpec::Profile.query))
+        .should eq(["Brew"])
+      names.call(teams.where(users: acme_users).rest).should eq(["Brew", "Cask"])
+      sql = teams.where(seats: 5, users: acme_users).to_sql
+      sql.should contain(%("seats" = $1 AND EXISTS \(SELECT 1 FROM "sugar_users" AS "sugar_child" ))
+      sql.should contain(%(WHERE "sugar_child"."team_id" = "sugar_teams"."id" AND "email" = $2\)))
+      statements = SugarSpec.statements { teams.where(users: acme_users).to_a }
+      statements.should eq(1)
+    end
+  end
+
+  it "refuses a child query that limits, joins or locks" do
+    teams = SugarSpec::Team.query
+    users = SugarSpec::User.query
+    message = "where takes a child query without joins, limit or offset"
+    expect_raises(ArgumentError, message) { teams.where(users: users.limit(1)) }
+    expect_raises(ArgumentError, message) { teams.where(users: users.offset(1)) }
+    expect_raises(ArgumentError, message) { teams.where(users: users.joins(:team)) }
+    expect_raises(ArgumentError, "a child query in where does not lock rows") do
+      teams.where(users: users.lock)
+    end
+  end
+
   it "rejects an update of a record that changed since it was loaded" do
     SugarSpec.with_tables(owner_url, runtime_url) do
       stored = SugarSpec::Sale.create!(tea_id: 1_i64, sold: 1)

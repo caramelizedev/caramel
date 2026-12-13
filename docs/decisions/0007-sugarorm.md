@@ -27,7 +27,7 @@ An application needs pure schemas, association safety at compile time, explicit 
 15. **Hand-written SQL is read as named tuples of a declared shape.**
 16. **PostgreSQL's conflicts raise typed errors, and retrying a transaction is opt-in and outermost.** The outermost commit's error is typed too. A retry runs with no pause. A generated Destroy answers 409 when other rows still reference its record.
 17. **Aggregates return PostgreSQL's exact text.**
-18. **Joins go through `belongs_to` only.** `where(<belongs_to>: parent_query)` narrows by a parent query without a join, and `not(parent_query)` leaves its rows out. Either way the parent query brings its own conditions and tenant.
+18. **Joins go through `belongs_to` only.** `where(<belongs_to>: parent_query)` narrows by a parent query without a join, and `not(parent_query)` leaves its rows out. Either way the parent query brings its own conditions and tenant. `where(<has_many or has_one>: child_query)` keeps the rows with a child the query matches, and `not(child_query)` the rows with none; that is an `EXISTS`, not a join, and the child query brings its own conditions and tenant too.
 19. **Batches and pages read by primary key.** The cursor is the last row's key, typed, with no encoding.
 20. **`rest` is a query's complement.** Its conditions become one `IS NOT TRUE`, so the rows a query matches and the rows its `rest` matches are every row; it refuses joins, a limit and an offset.
 21. **A band names a range of a numeric field once.** `band copies, scarce: 1..3, plenty: 4..` makes an enum keyword `where` takes; bands of one field may not overlap.
@@ -60,6 +60,7 @@ An application needs pure schemas, association safety at compile time, explicit 
 - The words are top-level methods, as `puts` is, so a query reads the same in an action, a spec or a script; a class's own method of the same name wins inside that class.
 - `not` keeps the rows with no value by default, as `IS DISTINCT FROM` does; SQL's `<>` drops them without saying so.
 - Rejected: operator hashes (`{not: …}`), which accept their keys in any order, and block predicates (`where { copies > 3 }`), where Crystal cannot refuse `&&` or `||` between two conditions, so half of one is dropped silently.
+- A child keyword reuses `where` and `not` as the parent keyword does, so one word says "has" and "lacks" in both directions. The child's table takes an alias, so a schema whose children are of its own schema still names the outer row. Rejected: `where_any` and `where_none`, two more methods for what keyword `where` already says.
 - Rejected: keeping `where_null` and `where_in`; `where(field: nil)` and `where(<belongs_to>: parent)` say the same in the one `where`.
 - `IS NOT TRUE` keeps the rows where a condition is NULL; `NOT` would leave them out of both halves.
 - A range named once cannot drift between the queries that use it; an overlap would put one value in two bands.

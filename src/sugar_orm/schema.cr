@@ -1369,10 +1369,16 @@ module SugarORM
              "#{association[:name].id} : #{subquery.id} | ::SugarORM::Not(#{subquery.id}) | " +
                "#{unset.id}"
            end %}
-        {% signature = (signature + parent_params).join(", ") %}
-        {% where_forwarded = (columns.map(&.[:name]) + parents.map(&.[:name])).map do |name|
-             "#{name.id}: #{name.id}"
+        {% children = associations.select { |association| association[:kind] != "belongs_to" } %}
+        {% child_params = children.map do |association|
+             subquery = "::SugarORM::Subquery(#{association[:target]})"
+             unset = "::SugarORM::Unset = ::SugarORM::UNSET"
+             "#{association[:name].id} : #{subquery.id} | ::SugarORM::Not(#{subquery.id}) | " +
+               "#{unset.id}"
            end %}
+        {% signature = (signature + parent_params + child_params).join(", ") %}
+        {% where_names = columns.map(&.[:name]) + (parents + children).map(&.[:name]) %}
+        {% where_forwarded = where_names.map { |name| "#{name.id}: #{name.id}" } %}
 
         # Keyword conditions, checked against the columns at compile time: a
         # value, an Array (= ANY), a Range, or the literal `nil` (IS NULL). A
@@ -1412,6 +1418,13 @@ module SugarORM
               __sugar_conditions << ::SugarORM::WhereWords.parent(
                 {{ association[:key] }}, {{ association[:name].id }},
                 {{ association[:optional] ? true : false }}
+              )
+            end
+          {% end %}
+          {% for association in children %}
+            unless {{ association[:name].id }}.is_a?(::SugarORM::Unset)
+              __sugar_conditions << ::SugarORM::WhereWords.children(
+                {{ association[:key] }}, ::{{ @type }}, {{ association[:name].id }}
               )
             end
           {% end %}
