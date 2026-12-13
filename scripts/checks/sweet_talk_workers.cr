@@ -30,7 +30,7 @@ module Caramel::Checks::SweetTalkWorkers
 
   def main : Int32
     installs = File.join(File.realpath(Checks.toolchain_root), "data/installs")
-    pg = File.join(installs, "conda-postgresql/18.6/bin")
+    pg = File.join(installs, "conda-postgresql/19.0/bin")
     unless File.file?(File.join(pg, "initdb"))
       STDERR.puts "Managed PostgreSQL is missing; rerun scripts/install-toolchain."
       return 1
