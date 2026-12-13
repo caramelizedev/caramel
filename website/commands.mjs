@@ -8,21 +8,21 @@ const row = (command, description) => `<div class="c-file"><code>${escapeHTML(co
 
 // What each application binary command does; CommandLine::USAGE lists them.
 const APPLICATION = {
-  serve: 'Serve HTTP on the private socket CARAMEL_SOCKET names, with Cold Brew’s workers, maintenance and schedules; --no-workers keeps the PubSub broker and maintenance but runs no workers or schedules, for a deployment that runs work separately. CARAMEL_ROOT, when set, names the directory whose public/ it serves. Refuses to start with pending migrations.',
-  work: 'Run Cold Brew’s workers, maintenance and schedules without HTTP. --queues and --concurrency replace CARAMEL_WORKER_QUEUES and CARAMEL_WORKER_CONCURRENCY; --no-scheduler leaves schedules to other processes.',
+  serve: 'Serve HTTP on CARAMEL_SOCKET (with Cold Brew workers unless --no-workers). Reads public/ from CARAMEL_ROOT; refuses to start with pending migrations.',
+  work: 'Run Cold Brew workers and schedules without HTTP (--queues, --concurrency, --no-scheduler).',
   seed: 'Load db/seeds.cr into the database.',
-  routes: 'Print every route with its action, contract and ingress.',
+  routes: 'Print routes with their actions, contracts, and ingress.',
   schema: 'Print the declared schema as JSON.',
-  drift: 'Compare the database with the declared schema; exits 1 when they differ.',
-  translations: 'List the keys each locale still takes from the default locale; exits 1 while any is missing.',
-  'spec-ids': 'Print the ids a full spec run must name, one a line: those a library declares with Caramel::SpecIds.declare. frappe corretto reads it after a full run.',
-  migrate: 'Lint and apply pending migrations; --dev-override relaxes the linter in development.',
-  lint: 'Lint pending migrations without applying them; --dev-override relaxes the linter in development.',
-  ops: 'Ask a running application, through its owner-only ops socket, for its status, in-flight work, Prometheus text, a live tail, errors and traces; issue a debug token; print the console’s ssh line and URL. Details are in the Crema reference.',
-  jobs: 'Count each queue’s jobs, list failures, show one job with its stored error, or retry failed jobs. Needs the database, not a running application. unknown prints queued job classes this binary does not compile, one per line, and exits 1 when any exist.',
-  db: 'diagnose reports database health: connections, locks, cache hits, unused indexes and the slowest statements, and needs the database, not a running application. roles prints the psql script that creates an application’s migration and runtime roles and its database.',
-  insights: 'Show the recorder’s per-minute latency history for routes, jobs, schedules, SQL or outbound hosts. Needs require "caramel/crema/recorder".',
-  commands: 'Print the name of each command the binary registers, one a line. Frappé reads it before it runs a command a shard contributes.',
+  drift: 'Compare the database to the declared schema; exits 1 on drift.',
+  translations: 'List keys each locale still inherits from the default; exits 1 if any are missing.',
+  'spec-ids': 'Print declared Caramel::SpecIds.declare IDs, one per line.',
+  migrate: 'Lint and apply pending migrations (--dev-override relaxes lint in development).',
+  lint: 'Lint pending migrations without applying them (--dev-override relaxes lint in development).',
+  ops: 'Query the running app over its ops socket (status, tail, errors, traces, metrics, debug tokens, console).',
+  jobs: 'Inspect or retry Cold Brew queues via DATABASE_URL; unknown lists queued job classes missing from this binary.',
+  db: 'diagnose reports DB health (connections, locks, cache hits, slow SQL); roles prints SQL to create DB roles.',
+  insights: 'Show recorded per-minute latency history (requires caramel/crema/recorder).',
+  commands: 'Print custom commands registered on the binary, one per line.',
 };
 
 // Frappé's commands: each `Command.new` in Commands::TABLE, with adjacent

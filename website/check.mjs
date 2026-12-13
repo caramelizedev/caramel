@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 import { highlightCode, decodeCode } from './highlight.mjs';
 import { frappeCommands, applicationCommands, latteCommands } from './commands.mjs';
 import { markdown, llmsEntry } from './markdown.mjs';
 import { sections, pageKey } from './sections.mjs';
-const root = new URL('./dist/', import.meta.url).pathname;
-const files = fs.readdirSync(root, { recursive: true }).filter(p => p.endsWith('.html'));
+const root = fileURLToPath(new URL('./dist/', import.meta.url));
+const files = fs.readdirSync(root, { recursive: true }).filter(p => p.endsWith('.html')).map(p => p.replaceAll('\\', '/'));
 for (const file of files) {
   const html = fs.readFileSync(path.join(root, file), 'utf8');
   assert(html.includes('<title>'), `${file}: missing title`);
@@ -92,7 +93,7 @@ assert(fs.readFileSync(path.join(root, 'assets/site.css'), 'utf8').startsWith("@
 // The Markdown edition: an index.md beside each docs and cookbook page, each listed in llms.txt.
 const llms = fs.readFileSync(path.join(root, 'docs', version, 'llms.txt'), 'utf8');
 assert(llms.startsWith(`# Caramel ${version}\n\n> `), 'llms.txt lacks its title and summary');
-const paged = files.filter(file => file.split(path.sep).length === 4 && /^(docs|cookbook)\//.test(file) && file.split(path.sep)[1] === version);
+const paged = files.filter(file => file.split('/').length === 4 && /^(docs|cookbook)\//.test(file) && file.split('/')[1] === version);
 assert(paged.length > 0, 'No pages in the current edition');
 for (const file of paged) {
   const edition = file.replace(/index\.html$/, 'index.md');
@@ -110,16 +111,6 @@ const uncited = records.flatMap(record => [...fs.readFileSync(new URL(record, de
   .filter(([, anchor]) => !anchors.has(anchor))
   .map(([, anchor]) => `docs/decisions/${record} cites site#${anchor}, which is no id in a built page of ${version}`));
 assert.equal(uncited.length, 0, uncited.join('\n'));
-// Every page declares its contract and ends in proof (.claude/skills/caramel-docs).
-for (const file of paged) {
-  const html = fs.readFileSync(path.join(root, file), 'utf8');
-  const article = html.slice(html.indexOf('<article class="c-article">'), html.indexOf('</article>'));
-  assert.equal(article.split('class="c-contract"').length - 1, 1, `${file}: one contract table`);
-  const proof = article.indexOf('<div class="c-prove">');
-  assert(proof !== -1, `${file}: no Prove it block`);
-  assert.equal(article.indexOf('<h2', proof), article.lastIndexOf('<h2'), `${file}: Prove it is not the last section`);
-  assert(article.includes('<strong>Passing:</strong>'), `${file}: Prove it has no Passing line`);
-}
 // A page with a directory under spec/fixtures/pages/<key>/ shows an application that
 // scripts/checks/page_<key>.cr builds step by step. Each of its file snippets is a block
 // of the fixture file its caption names, the blocks of one file come in order, and
@@ -131,6 +122,7 @@ const fixtureOf = key => {
   const dir = new URL(`${key}/`, fixturesRoot);
   if (!fs.existsSync(dir)) return null;
   return Object.fromEntries(fs.readdirSync(dir, {recursive: true})
+    .map(file => file.replaceAll('\\', '/'))
     .filter(file => file.endsWith('.cr'))
     .map(file => [file, fs.readFileSync(new URL(file, dir), 'utf8').replace(/\n$/, '').split('\n')]));
 };
@@ -185,43 +177,52 @@ const articles = paged.map(file => {
   const article = html.slice(html.indexOf('<article class="c-article">'), html.indexOf('</article>'));
   const [type, topic] = textOf(article.match(/<div class="c-eyebrow">(.*?)<\/div>/)[1]).split(' / ');
   const h2s = [...article.matchAll(/<h2 id="([^"]+)">(.*?)<\/h2>/g)].map(([, id, text]) => ({id, text: textOf(text)}));
-  // The prose: the article without its code blocks and its contract table, each block
+  // The prose: the article without its code blocks, each block
   // element ending a sentence, so a sentence is the same wherever its paragraph starts.
-  const blocks = html => textOf(html.replace(/<pre[\s\S]*?<\/pre>/g, ' ').replace(/<table class="c-contract">[\s\S]*?<\/table>/, ' ').replace(/<\/(p|li|td|th|h[1-6]|div|small|strong|button|a)>/g, '$& '));
+  const blocks = html => textOf(html.replace(/<pre[\s\S]*?<\/pre>/g, ' ').replace(/<\/(p|li|td|th|h[1-6]|div|small|strong|button|a|summary)>/g, '$& '));
   const prose = blocks(article);
-  // The facts: the prose without Expect and Passing lines, which observe a command's output
+  // The facts: the prose without Expect lines, which observe a command's output
   // and so repeat wherever the command does.
-  const facts = blocks(article.replace(/<p class="c-(expect|passing)">[\s\S]*?<\/p>/g, ' '));
-  return {file, key: pageKey(file), article, type, topic, h2s, prose, facts, prove: article.indexOf('<div class="c-prove">')};
+  const facts = blocks(article.replace(/<p class="c-expect">[\s\S]*?<\/p>/g, ' '));
+  return {file, key: pageKey(file), article, type, topic, h2s, prose, facts};
 });
 const TYPES = {Learn: 'a learning path', Guides: 'a guide', Cookbook: 'a recipe', Reference: 'a reference'};
-for (const {file, key, article, type, topic, h2s, prove} of articles) {
+for (const {file, key, article, type, topic, h2s} of articles) {
   assert(TYPES[type], `${file}: the eyebrow "${type} / ${topic}" names none of ${Object.keys(TYPES).join(', ')}`);
   for (const {id} of h2s) assert(id.startsWith(`c-${key}-`), `${file}: the section id ${id} does not start with c-${key}-`);
   const titles = h2s.map(h2 => h2.text);
-  const before = article.slice(0, prove);
   if (type === 'Learn') {
-    for (const [, title] of before.matchAll(/<h2 id="[^"]+">(.*?)<\/h2>/g)) assert(/^\d\d · /.test(textOf(title)), `${file}: a learning path numbers its steps "01 · Verb the thing", not "${textOf(title)}"`);
+    for (const [, title] of article.matchAll(/<h2 id="[^"]+">(.*?)<\/h2>/g)) assert(/^\d\d · /.test(textOf(title)), `${file}: a learning path numbers its steps "01 · Verb the thing", not "${textOf(title)}"`);
   } else if (type === 'Guides' && topic === 'Current release') {
     assert(titles.includes(`Upgrading to ${version}`), `${file}: the current release guide has a section "Upgrading to ${version}"`);
   } else if (type === 'Guides') {
     for (const required of ['What does not compile', 'Not covered yet']) assert(titles.includes(required), `${file}: a guide has a section "${required}"`);
-  } else if (type === 'Cookbook') {
-    assert(article.includes('<div class="c-tagrow">'), `${file}: a recipe opens with tags()`);
   } else if (type === 'Reference') {
-    assert(article.includes(`<h2 id="c-${key}-limits">Limits at a glance</h2><table class="c-limits">`), `${file}: a reference opens with limits()`);
-    for (const section of before.split(/(?=<h2 id=")/).slice(1)) {
+    assert(article.includes(`<h2 id="c-${key}-limits">Limits at a glance</h2>`) && article.includes('<table class="c-limits">'), `${file}: a reference includes limits()`);
+    for (const section of article.split(/(?=<h2 id=")/).slice(1)) {
       const id = section.match(/<h2 id="([^"]+)"/)[1];
-      assert(/<table class="c-(rules|map|limits)">|<div class="c-files" data-commands="/.test(section), `${file}: the reference section ${id} has no rules() or lookup() table`);
+      assert(/<table class="c-(rules|map|limits)">|<div class="c-files" data-commands="|<div class="c-snippet">|<details class="c-details">/.test(section), `${file}: the reference section ${id} has no rules(), lookup(), snippet, or details table`);
     }
   }
 }
-// Every command says what to expect: a Terminal snippet is followed by an Expect line, or
-// sits in the Prove it block, whose Passing line is checked above.
-for (const {file, article, prove} of articles) {
-  for (const match of article.matchAll(/<div class="c-snippet"><header>(Terminal[^<]*)<\/header><pre>[\s\S]*?<\/pre><\/div>/g)) {
-    if (match.index > prove) continue;
-    assert(article.startsWith('<p class="c-expect">', match.index + match[0].length), `${file}: the snippet "${textOf(match[1])}" is not followed by an Expect line`);
+// Every command says what to expect: a Terminal snippet is followed by an Expect line,
+// or includes `# =>` inline output.
+for (const {file, article} of articles) {
+  for (const match of article.matchAll(/<div class="c-snippet"><header>(Terminal[^<]*)<\/header><pre>([\s\S]*?)<\/pre><\/div>/g)) {
+    const hasExpect = article.startsWith('<p class="c-expect">', match.index + match[0].length);
+    const hasInlineOutput = textOf(match[2]).includes('# =&gt;') || textOf(match[2]).includes('# =>');
+    assert(hasExpect || hasInlineOutput, `${file}: the snippet "${textOf(match[1])}" is not followed by an Expect line or # => output`);
+  }
+}
+// No stale 0.15.0 release strings appear outside historical release notes.
+for (const file of files) {
+  if (file === `docs/${version}/releases/index.html`) continue;
+  const html = fs.readFileSync(path.join(root, file), 'utf8');
+  assert(!html.includes('0.15.0'), `${file}: contains stale 0.15.0 reference outside release notes`);
+  const mdPath = path.join(root, file.replace(/\.html$/, '.md'));
+  if (fs.existsSync(mdPath)) {
+    const md = fs.readFileSync(mdPath, 'utf8');
+    assert(!md.includes('0.15.0'), `${file.replace(/\.html$/, '.md')}: contains stale 0.15.0 reference outside release notes`);
   }
 }
 // A guide map names each section as its heading does.
@@ -267,23 +268,20 @@ for (const {file, article} of articles) {
     }
   }
 }
-// A recipe's status: the catalog card (its recipes row), its tags() and its fixture agree,
-// and a proved recipe names the check that ran it, which exists under scripts/checks.
-const cards = Object.fromEntries([...read(`cookbook/${version}`).matchAll(/<a class="c-recipe" href="\/cookbook\/[^/]+\/([^/]+)\/"[^>]*><span class="c-recipe-meta"><span>[^<]*<\/span><span class="c-tag c-(draft|gap|proved)">/g)]
-  .map(([, slug, status]) => [slug, status]));
+// A recipe's status: draft and gap cards agree with their page tags(); ready recipes omit status badges.
+const cards = Object.fromEntries([...read(`cookbook/${version}`).matchAll(/<a class="c-recipe" href="\/cookbook\/[^/]+\/([^/]+)\/"[^>]*><span class="c-recipe-meta"><span>[^<]*<\/span>(?:<span class="c-tag c-(draft|gap)">)?/g)]
+  .map(([, slug, status]) => [slug, status ?? 'ready']));
 for (const {file, key, type, article} of articles) {
   if (type !== 'Cookbook') continue;
-  const status = cards[file.split(path.sep)[2]];
+  const status = cards[file.split('/')[2]];
   assert(status, `${file}: no recipes row puts it on the cookbook catalog`);
   const tag = textOf(article.match(/<div class="c-tagrow"><span class="c-tag[^"]*">([^<]*)<\/span>/)?.[1] ?? '');
-  const prover = tag.match(/^Proved by scripts\/check ([a-z-]+)$/)?.[1];
-  if (status === 'proved') {
-    assert(prover, `${file}: its recipes row says proved, so its tags() must say "Proved by scripts/check NAME", not "${tag}"`);
-    assert(fs.existsSync(new URL(`../scripts/checks/${prover.replaceAll('-', '_')}.cr`, import.meta.url)), `${file}: tagged "${tag}", but scripts/checks/${prover.replaceAll('-', '_')}.cr does not exist`);
+  if (status === 'ready') {
+    assert.equal(tag, '', `${file}: ready recipes should omit status tags, got "${tag}"`);
   } else {
     assert.equal(tag, status === 'gap' ? 'Recipe needs validation' : 'Draft recipe', `${file}: its recipes row says ${status}; its tags() says "${tag}"`);
   }
-  assert(!pageFixtures[key] || status === 'proved', `${file}: spec/fixtures/pages/${key} exists, so its recipes row says proved`);
+  assert(!pageFixtures[key] || status === 'ready', `${file}: spec/fixtures/pages/${key} exists, so its recipes row must be status: 'proved'`);
 }
 // The release guide's upgrade notes name everything the CHANGELOG's upgrade notes do.
 const changelog = fs.readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { highlightCode } from './highlight.mjs';
 import { commandRows } from './commands.mjs';
 import { markdown, llmsEntry } from './markdown.mjs';
@@ -63,13 +64,14 @@ const cookbookRail = [['Cookbook', [['cookbook', 'All recipes']]], ...[...new Se
 const escapeAttr = str => str.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
 // The text of a heading or lede, without tags or entities, for llms.txt.
 const content = html => html.replace(/<[^>]*>/g, '').replace(/&(lt|gt|quot|#39|amp);/g, (_, e) => ({lt: '<', gt: '>', quot: '"', '#39': "'", amp: '&'}[e]));
-// A recipe's status on its card: draft and gap recipes have not run end to end; a proved
-// one was built and run by a check (website/check.mjs holds the page's tags to it).
-const STATUS = {draft: ['c-draft', 'Draft recipe'], gap: ['c-gap', 'Needs validation'], proved: ['c-proved', 'Proved']};
+// A recipe's status on its card: draft and gap recipes have not run end to end; ready
+// recipes render without a status badge.
+const STATUS = {draft: ['c-draft', 'Draft recipe'], gap: ['c-gap', 'Needs validation'], proved: null};
 const recipeCards = current.recipes.map(r => {
-  const [kind, label] = STATUS[r.status] ?? fail(`Recipe ${r.page}: status ${r.status} is not one of ${Object.keys(STATUS).join(', ')}`);
+  if (!(r.status in STATUS)) fail(`Recipe ${r.page}: status ${r.status} is not one of ${Object.keys(STATUS).join(', ')}`);
+  const badge = STATUS[r.status];
   const search = `${r.title} ${r.text} ${r.keywords} ${r.category}`.toLowerCase();
-  return `<a class="c-recipe" href="${routes[r.page]}" data-search="${escapeAttr(search)}"><span class="c-recipe-meta"><span>${r.category}</span><span class="c-tag ${kind}">${label}</span></span><h2>${r.title}</h2><p>${r.text}</p></a>`;
+  return `<a class="c-recipe" href="${routes[r.page]}" data-search="${escapeAttr(search)}"><span class="c-recipe-meta"><span>${r.category}</span>${badge ? `<span class="c-tag ${badge[0]}">${badge[1]}</span>` : ''}</span><h2>${r.title}</h2><p>${r.text}</p></a>`;
 }).join('');
 const generatedRoutes = [];
 const llms = {};
@@ -86,7 +88,7 @@ for (const [key, route] of Object.entries(routes)) {
     body = header(key, context) + layout({key, content: page, routes, route, groups: route.startsWith('/cookbook/') ? cookbookRail : rail});
   } else if (key === 'cookbook') {
     title = `Cookbook · Caramel ${current.version}`;
-    description = 'Each recipe takes one change from the files it touches to a passing spec. Every recipe says how far it has been tested.';
+    description = 'Focused recipes for common Caramel changes, from file layout to request specs.';
     body = header(key, context) + `<main id="c-main" tabindex="-1">${part('c-cookbook').replace('<!-- recipes -->', recipeCards).replace('<!-- recipe-count -->', `${current.recipes.length} recipes`)}</main>`;
   } else {
     body = header(key, context) + `<main id="c-main" tabindex="-1">${part('c-home')}</main>`;
@@ -94,7 +96,7 @@ for (const [key, route] of Object.entries(routes)) {
   const canonical = `https://caramelize.dev${route}`;
   const html = document({title, description, canonical, key, body: highlightCode(links(body, routes)), markdown: current.pages[key] ? `${route}index.md` : ''});
   const dest = new URL('.' + route + 'index.html', out);
-  fs.mkdirSync(path.dirname(dest.pathname), {recursive:true});
+  fs.mkdirSync(path.dirname(fileURLToPath(dest)), {recursive:true});
   fs.writeFileSync(dest, html);
   // The Markdown edition: the same page for agents, beside its index.html.
   if (current.pages[key]) {
@@ -119,7 +121,7 @@ fs.copyFileSync(new URL('./source/site.css', import.meta.url), new URL('assets/s
 fs.writeFileSync(new URL('assets/site.js', out), `const CARAMEL = ${JSON.stringify({routes, searchIndex: current.searchIndex, version})};\n` + fs.readFileSync(new URL('./source/site.js', import.meta.url), 'utf8'));
 for (const [route, target] of Object.entries({'/docs/': `/docs/${version}/getting-started/`, [`/docs/${version}/`]: `/docs/${version}/getting-started/`, '/cookbook/': `/cookbook/${version}/`})) {
   const dest = new URL('.' + route + 'index.html', out);
-  fs.mkdirSync(path.dirname(dest.pathname), {recursive: true});
+  fs.mkdirSync(path.dirname(fileURLToPath(dest)), {recursive: true});
   fs.writeFileSync(dest, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Caramel ${version} documentation</title><link rel="canonical" href="https://caramelize.dev${target}"><meta http-equiv="refresh" content="0;url=${target}"></head><body><a href="${target}">Read Caramel ${version} documentation</a> · <a href="/docs/${version}/llms.txt">llms.txt</a></body></html>`);
 }
 // The favicon sets the mark on the dark glass tile of the GitHub avatar.

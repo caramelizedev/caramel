@@ -103,6 +103,13 @@ export function markdown(html, link) {
       }
       case 'ul': case 'ol': out.push(list(node)); return;
       case 'table': out.push(table(node)); return;
+      case 'details': {
+        const summary = node.children.find(child => child.tag === 'summary');
+        if (summary) out.push(`### ${line(summary)}`);
+        blocks(node.children.filter(child => child.tag !== 'summary'), out);
+        return;
+      }
+      case 'summary': out.push(`**${line(node)}**`); return;
       case 'button': return; // after links(), a remaining button is a control on the page, not content
       case 'div': {
         const kinds = classes(node);
