@@ -62,8 +62,8 @@ describe Caramel::Latte::Toolchain do
         conda-openssl/3.6.5/bin/openssl
       ]
       scripts.each { |relative| install_tool(root, relative, "#!/bin/sh\n") }
-      install_tool(root, "aqua-caddyserver-caddy/2.11.4/caddy", "")
-      install_tool(root, "github-coredns-coredns/1.14.7/coredns", "")
+      install_tool(root, "aqua-caddyserver-caddy/2.11.9/caddy", "")
+      install_tool(root, "github-coredns-coredns/1.15.0/coredns", "")
 
       tools = Caramel::Latte::Toolchain.new(root)
       tools.root.should eq(File.realpath(root))
@@ -73,8 +73,8 @@ describe Caramel::Latte::Toolchain do
       tools.pg_dump.should end_with("/conda-postgresql/18.6/bin/pg_dump")
       tools.pg_restore.should end_with("/conda-postgresql/18.6/bin/pg_restore")
       tools.openssl.should end_with("/conda-openssl/3.6.5/bin/openssl")
-      tools.caddy.should end_with("/aqua-caddyserver-caddy/2.11.4/caddy")
-      tools.coredns.should end_with("/github-coredns-coredns/1.14.7/coredns")
+      tools.caddy.should end_with("/aqua-caddyserver-caddy/2.11.9/caddy")
+      tools.coredns.should end_with("/github-coredns-coredns/1.15.0/coredns")
     ensure
       remove_postgres_unit_root(root)
     end

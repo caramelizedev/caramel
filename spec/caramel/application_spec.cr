@@ -74,7 +74,7 @@ private def with_public_root(& : String ->) : Nil
   Dir.mkdir("#{root}/public/.well-known")
   Dir.mkdir("#{root}/public/.git")
   File.write("#{root}/public/app.css", "body{}")
-  File.write("#{root}/public/htmx-4.0.0.min.js", "//")
+  File.write("#{root}/public/htmx-4.0.2.min.js", "//")
   File.write("#{root}/public/.foo", "hidden")
   File.write("#{root}/public/.git/config", "hidden")
   File.write("#{root}/public/.well-known/security.txt", "Contact: x")
@@ -243,7 +243,7 @@ describe Caramel::Application do
       modified = File.info("#{root}/public/app.css").modification_time
       stylesheet.headers["Last-Modified"].should eq(HTTP.format_time(modified))
       stylesheet.headers["Cache-Control"].should eq("no-cache")
-      script = app.handle(hosted_request("GET", "/htmx-4.0.0.min.js"))
+      script = app.handle(hosted_request("GET", "/htmx-4.0.2.min.js"))
       script.headers["Cache-Control"].should eq("public, max-age=31536000, immutable")
     end
   end

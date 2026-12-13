@@ -39,7 +39,7 @@ describe Caramel::Frappe::NewProject do
         README.md
         AGENTS.md
         CLAUDE.md
-        public/assets/htmx-4.0.0.min.js
+        public/assets/htmx-4.0.2.min.js
         public/assets/caramel-islands.js
       ]
       generated.each do |name|
@@ -68,7 +68,7 @@ describe Caramel::Frappe::NewProject do
       File.read(File.join(target, "shard.lock")).should contain(locked)
       lock = YAML.parse(File.read(File.join(target, "shard.lock")))["shards"]
       lock["pg"]["version"].as_s
-        .should eq("0.31.0+git.commit.8b63363430edb5c09d5612f9776e6398efe48bce")
+        .should eq("0.32.0+git.commit.c306b5876760f373c73d472769bc3cf296ed91ef")
       lock["ameba"]?.should be_nil
       Caramel::Frappe::Project.pin(target).should eq(Caramel::VERSION)
       File.read(File.join(target, ".gitignore")).should contain(".env\n")
