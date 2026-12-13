@@ -1,11 +1,11 @@
 {
   "version": 1,
   "coredns": {
-    "version": "1.14.7",
-    "url": "https://github.com/coredns/coredns/releases/download/v1.14.7/coredns_1.14.7_darwin_arm64.tgz",
-    "archive_sha256": "0005d154d49c73a88b2c56f429f35106e46c4ca37ee6de4e4d482d7de5c4b8ba",
-    "binary_sha256": "922e76b2e2ad480fd1c7ddb0f991e174a99157593decf71db38c3f91901a7059",
+    "version": "1.15.0",
+    "url": "https://github.com/coredns/coredns/releases/download/v1.15.0/coredns_1.15.0_darwin_arm64.tgz",
+    "archive_sha256": "fd2836620676aa0c86f003e4ac7eebe0caa89eba6b0ca9ee82242ec39237eb4c",
+    "binary_sha256": "a9bfb039e176b70872298737ea5a761d0eaa3c310ea064ce8e6b089ded6a630c",
     "license": "Apache-2.0",
-    "license_url": "https://raw.githubusercontent.com/coredns/coredns/v1.14.7/LICENSE"
+    "license_url": "https://raw.githubusercontent.com/coredns/coredns/v1.15.0/LICENSE"
   }
 }

@@ -164,9 +164,9 @@ module Caramel::Checks
       assert!(status == 200, "GET /books: #{status}\n#{logs(@app)}")
       # The artifact's public/ files, found through CARAMEL_ROOT, with validators and
       # the versioned name's immutable caching (ADR 0032).
-      script = get("/assets/htmx-4.0.0.min.js")
+      script = get("/assets/htmx-4.0.2.min.js")
       status = script.try(&.status_code)
-      assert!(status == 200, "GET /assets/htmx-4.0.0.min.js: #{status}\n#{logs(@app)}")
+      assert!(status == 200, "GET /assets/htmx-4.0.2.min.js: #{status}\n#{logs(@app)}")
       headers = script.try(&.headers) || HTTP::Headers.new
       etag = headers["ETag"]?
       assert!(etag.try(&.matches?(/\A"[0-9a-f]+-[0-9a-f]+"\z/)) == true, "ETag: #{etag.inspect}")

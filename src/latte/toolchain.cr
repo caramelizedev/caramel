@@ -8,8 +8,8 @@ module Caramel::Latte
   class Toolchain
     POSTGRES_VERSION = "18.6"
     POSTGRES_MAJOR   = 18
-    CADDY_VERSION    = "2.11.4"
-    COREDNS_VERSION  = "1.14.7"
+    CADDY_VERSION    = "2.11.9"
+    COREDNS_VERSION  = "1.15.0"
     OPENSSL_VERSION  = "3.6.5"
 
     class Unavailable < Exception
