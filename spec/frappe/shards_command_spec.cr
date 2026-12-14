@@ -14,7 +14,7 @@ private ENVIRONMENT = <<-YAML
 private SHARDS = {% if flag?(:darwin) %}
                    "data/installs/github-crystal-lang-crystal/1.22.3/embedded/bin/shards"
                  {% else %}
-                   "data/installs/crystal-linux/1.22.3-1/bin/shards"
+                   "data/installs/http-crystal/1.22.3-1/bin/shards"
                  {% end %}
 
 # Stands in for the pinned Shards: it records its arguments, one to a line, where it ran

@@ -80,7 +80,7 @@ else
     # carries, come from the toolchain's conda packages (ADR 0001). Each
     # package's own directory comes first, ahead of the copies of its
     # dependencies that another package carries.
-    CRYSTAL_ROOT=$BASE/data/installs/crystal-linux/1.22.3-1
+    CRYSTAL_ROOT=$BASE/data/installs/http-crystal/1.22.3-1
     COMPILER=$CRYSTAL_ROOT/bin/crystal
     CRYSTAL_SOURCE=$CRYSTAL_ROOT/share/crystal/src
     ZLIB=$BASE/data/installs/conda-zlib/1.3.1/lib

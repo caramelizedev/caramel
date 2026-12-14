@@ -43,7 +43,7 @@ if [ "$SYSTEM" = Darwin ]; then
     CRYSTAL_ROOT=$BASE/data/installs/github-crystal-lang-crystal/1.22.3
     BINARY=$CRYSTAL_ROOT/embedded/bin/shards
 else
-    CRYSTAL_ROOT=$BASE/data/installs/crystal-linux/1.22.3-1
+    CRYSTAL_ROOT=$BASE/data/installs/http-crystal/1.22.3-1
     BINARY=$CRYSTAL_ROOT/bin/shards
 fi
 # Dependency hooks invoke `crystal` too; use the managed compiler wrapper

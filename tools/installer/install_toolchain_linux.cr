@@ -22,7 +22,7 @@ module Caramel::ToolchainInstaller
         "project/caramel-toolchain.toml" => "tools/toolchain/caramel-toolchain.toml",
         "project/mise.lock"              => "tools/toolchain/mise.lock",
         "project/smoke.cr"               => "tools/toolchain/smoke.cr",
-        "project/crystal-linux.sha256"   => "tools/toolchain/crystal-linux.sha256",
+        "project/mise-linux.sha256"      => "tools/toolchain/mise-linux.sha256",
         "launchers/crystal"              => "scripts/crystal",
         "launchers/shards"               => "scripts/shards",
         LATTE_TOOLS                      => "tools/#{LATTE_TOOLS}",
@@ -212,14 +212,19 @@ module Caramel::ToolchainInstaller
       save
     end
 
-    def install_payloads(crystal_archive : String?, mise_binary : String?) : Nil
+    def install_payloads(download_cache : String?, mise_binary : String?) : Nil
       mise = install_mise(mise_binary)
       env = ToolchainInstaller.provider_environment(@root, ENV)
+      # The bootstrap's cache already holds the compiler it fetched with
+      # mise; sharing it means the archive downloads once.
+      if download_cache
+        ToolchainInstaller.require_owned_directory(download_cache)
+        env["MISE_CACHE_DIR"] = download_cache
+      end
       project = path("project")
       configuration = path("project/caramel-toolchain.toml")
       ToolchainInstaller.checked([mise, "trust", configuration], project, env, forward: true)
       ToolchainInstaller.checked([mise, "install", "--locked"], project, env, forward: true)
-      install_crystal(crystal_archive || raise Error.new("installing needs --crystal-archive"))
       create_aliases
       install_coredns
       env["CARAMEL_TOOLCHAIN_ROOT"] = @root
@@ -250,35 +255,6 @@ module Caramel::ToolchainInstaller
         raise Error.new("existing mise checksum verification failed; preserved")
       end
       mise
-    end
-
-    # Unpacks the official archive, checked against the digest this release
-    # pins, into data/installs. A finished unpack is renamed into place, so
-    # an existing directory is complete; the receipt's hashes verify it.
-    private def install_crystal(archive : String) : Nil
-      target = path(CRYSTAL)
-      return if ToolchainInstaller.info(target)
-      name = "crystal-#{CRYSTAL_RELEASE}-linux-#{ARCHITECTURE}.tar.gz"
-      pinned = @payloads["project/crystal-linux.sha256"].each_line.compact_map do |line|
-        digest, _, file = line.partition("  ")
-        digest if file.strip == name
-      end.first?
-      raise Error.new("crystal-linux.sha256 pins no digest for #{name}") unless pinned
-      if ToolchainInstaller.file_sha256(archive) != pinned
-        raise Error.new("Crystal archive checksum failed; installation was not changed")
-      end
-      parent = File.dirname(target)
-      ToolchainInstaller.directory(@root, File.dirname(CRYSTAL))
-      stage = ToolchainInstaller.temporary_directory(parent, ".crystal-install-")
-      begin
-        ToolchainInstaller.checked(["tar", "-xzf", archive, "-C", stage, "--no-same-owner",
-                                    "--strip-components=1"], @root, {"PATH" => "/usr/bin:/bin"})
-        File.chmod(stage, 0o700)
-        File.rename(stage, target)
-      rescue ex
-        FileUtils.rm_rf(stage)
-        raise ex
-      end
     end
 
     private def create_aliases : Nil
@@ -416,7 +392,7 @@ module Caramel::ToolchainInstaller
 
   def self.install(root : String?,
                    offline : Bool,
-                   crystal_archive : String?,
+                   download_cache : String?,
                    mise_binary : String?) : Nil
     preflight
     selected = root || default_root
@@ -433,7 +409,7 @@ module Caramel::ToolchainInstaller
     end
     raise Error.new("offline use requires a completed verified installation") if offline
     installation.prepare
-    installation.install_payloads(crystal_archive, mise_binary)
+    installation.install_payloads(download_cache, mise_binary)
     installation.prepare
     installation.complete
     puts "Installed and verified Caramel toolchain: #{installation.root}"
@@ -442,6 +418,7 @@ module Caramel::ToolchainInstaller
 
   USAGE = <<-TEXT
     usage: install-toolchain [-h] [--root ROOT] [--offline] [--mise-binary MISE_BINARY]
+                             [--download-cache DIR]
 
     Install Caramel's pinned Linux tools into one private, durable prefix and record it
     in this checkout's .caramel-toolchain.
@@ -456,6 +433,8 @@ module Caramel::ToolchainInstaller
                                  this release in Caramel's toolchains directory)
       --offline                  verify and reuse a completed installation without downloads
       --mise-binary MISE_BINARY  reuse a local mise binary after verifying the pinned SHA-256
+      --download-cache DIR       share mise's download cache with the bootstrap, so nothing
+                                 downloads twice
     TEXT
 
   def self.usage_error(message : String) : NoReturn
@@ -467,7 +446,7 @@ module Caramel::ToolchainInstaller
   def self.main(args : Array(String)) : Nil
     root = nil
     mise_binary = nil
-    crystal_archive = nil
+    download_cache = nil
     offline = false
     index = 0
     while index < args.size
@@ -478,20 +457,20 @@ module Caramel::ToolchainInstaller
         exit 0
       when "--offline"
         offline = true
-      when "--root", "--mise-binary", "--crystal-archive"
+      when "--root", "--mise-binary", "--download-cache"
         index += 1
         usage_error("argument #{arg}: expected one argument") if index >= args.size
         case arg
         when "--root"        then root = args[index]
         when "--mise-binary" then mise_binary = args[index]
-        else                      crystal_archive = args[index]
+        else                      download_cache = args[index]
         end
       else
         usage_error("unrecognized arguments: #{arg}")
       end
       index += 1
     end
-    install(root, offline, crystal_archive, mise_binary)
+    install(root, offline, download_cache, mise_binary)
   rescue ex : Error | File::Error | IO::Error | JSON::ParseException
     STDERR.puts "install-toolchain: #{ex.message}"
     exit 1

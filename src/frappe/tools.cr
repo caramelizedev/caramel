@@ -10,7 +10,7 @@ module Caramel::Frappe
     COMPILER = {% if flag?(:darwin) %}
                  "data/installs/github-caramelizedev-caramel-crystal/1.22.3-caramel.1/crystal"
                {% else %}
-                 "data/installs/crystal-linux/1.22.3-1/bin/crystal"
+                 "data/installs/http-crystal/1.22.3-1/bin/crystal"
                {% end %}
 
     getter framework_root : String

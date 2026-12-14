@@ -5,7 +5,7 @@ require "file_utils"
 private SHARDS_BINARY = {% if flag?(:darwin) %}
                           "data/installs/github-crystal-lang-crystal/1.22.3/embedded/bin/shards"
                         {% else %}
-                          "data/installs/crystal-linux/1.22.3-1/bin/shards"
+                          "data/installs/http-crystal/1.22.3-1/bin/shards"
                         {% end %}
 
 private class ShardHookFixture

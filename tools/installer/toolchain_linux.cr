@@ -3,11 +3,11 @@ require "file_utils"
 require "random/secure"
 
 # Caramel's toolchain installer for Linux: the same contract as
-# install_toolchain.swift on macOS (ADR 0001), with the official Crystal
-# archive as the compiler. It runs before any Caramel toolchain exists, so it
-# is built by that archive's compiler alone and links no library beyond libc
-# and the collector: checksums come from sha256sum, downloads from curl, and
-# nothing here uses Regex.
+# install_toolchain.swift on macOS (ADR 0001), with mise installing the
+# official Crystal archive as the compiler. It runs before any Caramel
+# toolchain exists, so it is built by that archive's compiler alone and links
+# no library beyond libc and the collector: checksums come from sha256sum,
+# downloads from curl, and nothing here uses Regex.
 module Caramel::ToolchainInstaller
   class Error < Exception
   end
@@ -15,24 +15,34 @@ module Caramel::ToolchainInstaller
   RECEIPT_NAME    = ".caramel-toolchain.json"
   RECEIPT_FORMAT  = 1
   CRYSTAL_RELEASE = "1.22.3-1"
-  CRYSTAL         = "data/installs/crystal-linux/#{CRYSTAL_RELEASE}"
+  CRYSTAL         = "data/installs/http-crystal/#{CRYSTAL_RELEASE}"
   COREDNS_LIMIT   = 128 * 1024 * 1024
-  MISE_RELEASE    = "https://github.com/jdx/mise/releases/download/v2026.12.7/mise-v2026.12.7"
 
   {% if flag?(:x86_64) %}
-    ARCHITECTURE  = "x86_64"
-    MISE_URL      = "#{MISE_RELEASE}-linux-x64"
-    MISE_SHA      = "76af7c63ab8c198f9a3e071839b6b3d1b68697d39e99b9af7d3b3c103abefc1d"
     LOCK_PLATFORM = "linux-x64"
     LATTE_TOOLS   = "latte-linux-amd64.json"
   {% elsif flag?(:aarch64) %}
-    ARCHITECTURE  = "aarch64"
-    MISE_URL      = "#{MISE_RELEASE}-linux-arm64"
-    MISE_SHA      = "c62afb6a98df20fb9c874c69df6deea0e22390a47e3f5360c1a8977741307740"
     LOCK_PLATFORM = "linux-arm64"
     LATTE_TOOLS   = "latte-linux-arm64.json"
   {% else %}
     {% raise "Caramel's toolchain supports x86_64 and aarch64 Linux" %}
+  {% end %}
+
+  # The mise release pinned in tools/toolchain/mise-linux.sha256, which the
+  # bootstrap reads too, so the pin lives in one place.
+  {% begin %}
+    {% pin = nil %}
+    {% suffix = flag?(:x86_64) ? "-linux-x64" : "-linux-arm64" %}
+    {% for line in read_file("#{__DIR__}/../toolchain/mise-linux.sha256").lines %}
+      {% fields = line.split("  ") %}
+      {% if fields.size == 2 && fields[1].ends_with?(suffix) %}
+        {% pin = fields %}
+      {% end %}
+    {% end %}
+    {% raise "mise-linux.sha256 pins no mise#{suffix.id}" unless pin %}
+    MISE_SHA = {{ pin[0] }}
+    MISE_URL = "https://github.com/jdx/mise/releases/download/" \
+               "{{ pin[1].split("-")[1].id }}/{{ pin[1].id }}"
   {% end %}
 
   # The files whose hashes the receipt records. A shared library is named by
