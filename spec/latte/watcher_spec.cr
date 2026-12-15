@@ -3,7 +3,7 @@ require "file_utils"
 require "../../src/latte/watcher"
 
 private def with_tree(&)
-  created = File.tempname("caramel-watcher-", dir: "/private/tmp")
+  created = File.tempname("caramel-watcher-", dir: Dir.tempdir)
   Dir.mkdir(created)
   root = File.realpath(created)
   FileUtils.mkdir_p(File.join(root, "src/models"))
@@ -110,10 +110,11 @@ describe Caramel::Latte::Watcher do
     end
   end
 
+  # kqueue holds a descriptor per watched entry; inotify holds one in all.
   it "releases every descriptor on close" do
     before = Dir.children("/dev/fd").size
     with_tree do |_, watcher|
-      Dir.children("/dev/fd").size.should be > before + 4
+      Dir.children("/dev/fd").size.should be > before
       watcher.close
       Dir.children("/dev/fd").size.should eq(before)
     end

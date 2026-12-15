@@ -1,6 +1,21 @@
 #!/bin/sh
 set -eu
 
+# macOS and Linux differ in stat's flags, the realpath binary and where the
+# official archive keeps Shards.
+SYSTEM=$(uname -s)
+if [ "$SYSTEM" = Darwin ]; then
+    owner_mode() { stat -f '%u %Lp' "$1"; }
+    REALPATH=/bin/realpath
+    MKTEMP=/usr/bin/mktemp
+    SHARED_TMP=/private/tmp
+else
+    owner_mode() { stat -c '%u %a' "$1"; }
+    REALPATH=realpath
+    MKTEMP=mktemp
+    SHARED_TMP=/tmp
+fi
+
 # The managed toolchain: CARAMEL_TOOLCHAIN_ROOT when set, otherwise this
 # checkout's .caramel-toolchain, which scripts/install-toolchain writes.
 if [ -z "${CARAMEL_TOOLCHAIN_ROOT:-}" ]; then
@@ -9,7 +24,8 @@ if [ -z "${CARAMEL_TOOLCHAIN_ROOT:-}" ]; then
         echo 'No Caramel toolchain is installed for this checkout. Run scripts/install-toolchain.' >&2
         exit 1
     fi
-    if [ "$(stat -f %u "$POINTER")" != "$(id -u)" ] || [ $(( 0$(stat -f %Lp "$POINTER") & 022 )) -ne 0 ]; then
+    OWNER_MODE=$(owner_mode "$POINTER")
+    if [ "${OWNER_MODE% *}" != "$(id -u)" ] || [ $(( 0${OWNER_MODE#* } & 022 )) -ne 0 ]; then
         echo "$POINTER must be a regular file you own that no one else can write" >&2
         exit 1
     fi
@@ -22,15 +38,20 @@ if [ -z "${CARAMEL_TOOLCHAIN_ROOT:-}" ]; then
     export CARAMEL_TOOLCHAIN_ROOT
 fi
 
-BASE=$(/bin/realpath -- "$CARAMEL_TOOLCHAIN_ROOT")
-CRYSTAL_ROOT=$BASE/data/installs/github-crystal-lang-crystal/1.22.3
-BINARY=$CRYSTAL_ROOT/embedded/bin/shards
+BASE=$($REALPATH -- "$CARAMEL_TOOLCHAIN_ROOT")
+if [ "$SYSTEM" = Darwin ]; then
+    CRYSTAL_ROOT=$BASE/data/installs/github-crystal-lang-crystal/1.22.3
+    BINARY=$CRYSTAL_ROOT/embedded/bin/shards
+else
+    CRYSTAL_ROOT=$BASE/data/installs/http-crystal/1.22.3-1
+    BINARY=$CRYSTAL_ROOT/bin/shards
+fi
 # Dependency hooks invoke `crystal` too; use the managed compiler wrapper
 # so native shard builds receive the same OpenSSL paths as application builds.
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 CARAMEL_SHARD_COMPILER=$SCRIPT_DIR/crystal
 export CARAMEL_SHARD_COMPILER
-SHARD_HOOKS=$(/usr/bin/mktemp -d "${TMPDIR:-/private/tmp}/caramel-shard-hooks.XXXXXX")
+SHARD_HOOKS=$($MKTEMP -d "${TMPDIR:-$SHARED_TMP}/caramel-shard-hooks.XXXXXX")
 trap 'rm -rf -- "$SHARD_HOOKS"' 0
 cat > "$SHARD_HOOKS/crystal" <<'EOF'
 #!/bin/sh

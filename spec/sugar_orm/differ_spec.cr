@@ -639,6 +639,20 @@ describe SugarORM::Differ do
     plan.empty?.should be_true
   end
 
+  it "replaces an enum field's check when its members change, validating the new one online" do
+    old = SugarUnit::Desk.__sugar_table.checks.first
+    added = SugarUnit::LaterDesk.__sugar_table.checks.first
+    added = added.copy_with(name: "check_books_mood_1")
+    live = old.copy_with(name: "check_books_mood_2", expression: "((mood = ANY (ARRAY['x'])))")
+    plan = Differ.diff([books(checks: [added])], [books(checks: [live])])
+    sql(plan.transactional).should eq([
+      %(ALTER TABLE "books" DROP CONSTRAINT "check_books_mood_2"),
+      %(ALTER TABLE "books" ADD CONSTRAINT "check_books_mood_1" ) +
+      %(CHECK ("mood" IN ('calm', 'busy', 'on_hold', 'away')) NOT VALID),
+    ])
+    sql(plan.online).should eq([%(ALTER TABLE "books" VALIDATE CONSTRAINT "check_books_mood_1")])
+  end
+
   it "drops an undeclared check_ constraint and only notes any other check" do
     old = Catalog::Check.new("check_books_old", expression: "true")
     positive = Catalog::Check.new("positive_price", expression: "((price > 0))")
