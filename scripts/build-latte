@@ -4,8 +4,11 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 mkdir -p "$ROOT/bin"
 . "$ROOT/scripts/lib/jobs.sh"
-# The Swift menu app and port relay compile alongside latte itself.
-job menu "$ROOT/scripts/build-latte-menu"
-job relay "$ROOT/scripts/build-latte-relay"
+# The Swift menu app and port relay compile alongside latte itself. Both are
+# macOS programs; Linux has neither yet (issue #334).
+if [ "$(uname -s)" = Darwin ]; then
+    job menu "$ROOT/scripts/build-latte-menu"
+    job relay "$ROOT/scripts/build-latte-relay"
+fi
 "$ROOT/scripts/crystal" build "$ROOT/src/latte.cr" --error-on-warnings -o "$ROOT/bin/latte"
 finish_jobs

@@ -2,6 +2,7 @@ require "yaml"
 require "file_utils"
 require "random/secure"
 require "./project"
+require "../latte/host"
 
 module Caramel::Frappe
   # Runs the postinstall script of each installed dependency that declares
@@ -117,7 +118,7 @@ module Caramel::Frappe
     # A `crystal` on PATH that runs the managed launcher, as scripts/shards
     # gives a postinstall script.
     private def hooks(directory : String, & : Hash(String, String) -> Nil) : Nil
-      hooks = File.tempname("caramel-shard-hooks", dir: ENV["TMPDIR"]? || "/private/tmp")
+      hooks = File.tempname("caramel-shard-hooks", dir: ENV["TMPDIR"]? || Latte::Host::SHARED_TMP)
       Dir.mkdir(hooks, 0o700)
       shim = File.join(hooks, "crystal")
       launcher = File.join(@framework_root, "scripts/crystal").inspect

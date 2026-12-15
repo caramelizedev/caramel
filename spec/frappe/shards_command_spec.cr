@@ -10,7 +10,12 @@ private ENVIRONMENT = <<-YAML
   domain_suffix: test
   YAML
 
-private SHARDS = "data/installs/github-crystal-lang-crystal/1.22.3/embedded/bin/shards"
+# Where scripts/shards finds the official archive's Shards.
+private SHARDS = {% if flag?(:darwin) %}
+                   "data/installs/github-crystal-lang-crystal/1.22.3/embedded/bin/shards"
+                 {% else %}
+                   "data/installs/http-crystal/1.22.3-1/bin/shards"
+                 {% end %}
 
 # Stands in for the pinned Shards: it records its arguments, one to a line, where it ran
 # and the cache it was given, lands the shards the file `landed` holds, and exits with

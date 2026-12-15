@@ -162,11 +162,12 @@ module Caramel
       end
 
       # The ephemeral runtime directory for the state root *canonical_root*:
-      # `<home>/Library/Caches/Caramel/<8 hex of its SHA-256>`. Under the user's
-      # home, another user cannot pre-create it, which /private/tmp allowed.
+      # `<home>/<Paths::RUNTIME_PARENT>/<8 hex of its SHA-256>`. Under the
+      # user's home, another user cannot pre-create it, which /private/tmp
+      # allowed.
       def self.runtime_root(canonical_root : String, home : String = user_home) : String
         digest = Digest::SHA256.hexdigest(canonical_root)[0, 8]
-        File.join(home, "Library", "Caches", "Caramel", digest)
+        File.join(home, Paths::RUNTIME_PARENT, digest)
       end
 
       def self.valid_site_id?(id : String) : Bool
@@ -174,18 +175,29 @@ module Caramel
       end
     end
 
-    # Durable Latte state lives under the user's Application Support folder.
-    # Unix-domain socket paths stay under macOS's 104-byte sun_path by using a
-    # short per-user runtime directory in ~/Library/Caches/Caramel, named by a
-    # digest of the durable root. The durable root is still the source of
-    # truth; run_dir is intentionally ephemeral runtime state and may be
-    # recreated after a reboot or a cache purge.
+    # Durable Latte state lives under the user's Application Support folder on
+    # macOS and under ~/.local/share/caramel on Linux. Unix-domain socket paths
+    # stay under the system's sun_path by using a short per-user runtime
+    # directory in the user's caches (RUNTIME_PARENT), named by a digest of the
+    # durable root. The durable root is still the source of truth; run_dir is
+    # intentionally ephemeral runtime state and may be recreated after a
+    # reboot or a cache purge.
     class Paths
-      DEFAULT_ROOT = "~/Library/Application Support/Caramel"
+      {% if flag?(:darwin) %}
+        DEFAULT_ROOT   = "~/Library/Application Support/Caramel"
+        RUNTIME_PARENT = "Library/Caches/Caramel"
+        # macOS sun_path holds 104 bytes including the terminator.
+        SOCKET_PATH_LIMIT = 103
+        SYSTEM            = "macOS"
+      {% else %}
+        DEFAULT_ROOT   = "~/.local/share/caramel"
+        RUNTIME_PARENT = ".cache/caramel"
+        # Linux sun_path holds 108 bytes including the terminator.
+        SOCKET_PATH_LIMIT = 107
+        SYSTEM            = "Linux"
+      {% end %}
       # The detached daemon's output, in logs_dir.
       DAEMON_LOG = "latte.log"
-      # macOS sun_path holds 104 bytes including the terminator.
-      SOCKET_PATH_LIMIT = 103
       # The longest socket under run_dir: a site's `app-xxxxxxxx.ops.sock`.
       LONGEST_SOCKET = "/sites/0123456789abcdef/app-xxxxxxxx.ops.sock"
 
@@ -208,7 +220,7 @@ module Caramel
         if longest > SOCKET_PATH_LIMIT
           raise PublicError.new("runtime_path_too_long",
             "Latte's runtime directory #{runtime} makes a socket path of #{longest} bytes; " \
-            "macOS allows #{SOCKET_PATH_LIMIT}")
+            "#{SYSTEM} allows #{SOCKET_PATH_LIMIT}")
         end
         @run_dir = StateSecurity.ensure_owned_directory(runtime)
       end

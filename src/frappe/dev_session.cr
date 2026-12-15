@@ -7,6 +7,7 @@ require "./tools"
 require "./latte_client"
 require "./site_log"
 require "./dev_events"
+require "../latte/host"
 require "./diagnostics"
 require "../caramel/crema/editor"
 require "../caramel/crema/ops_key"
@@ -446,7 +447,7 @@ module Caramel::Frappe
             end
             if @open_browser && !@opened
               url = @project.origin + @gateway.sign_in_path
-              @opened = Process.run("/usr/bin/open", [url]).success?
+              @opened = Latte::Host.open(url)
               @error.puts("Could not open the browser. Visit #{url}.") unless @opened
             end
             return true
