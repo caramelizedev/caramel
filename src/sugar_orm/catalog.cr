@@ -9,7 +9,10 @@ module SugarORM::Catalog
     identity : Bool = false,
     renamed_from : String? = nil
 
-  record Index, name : String, columns : Array(String), unique : Bool = false
+  # `where` is a partial index's predicate, as declared; PostgreSQL rewrites its text, so
+  # the differ compares a partial index by its name, which carries a digest of it.
+  record Index, name : String, columns : Array(String), unique : Bool = false,
+    where : String? = nil
 
   # The name of the index on *columns* of *table*: `index_<table>_on_<a>_and_<b>`, or over
   # PostgreSQL's 63 bytes `index_<table>_on_<cut>_<fnv8>`, the whole name's FNV-1a 32-bit
@@ -19,6 +22,32 @@ module SugarORM::Catalog
     name = "index_#{table}_on_#{columns.join("_and_")}"
     return name if name.bytesize <= 63
     "#{name[0, 54]}_#{fnv8(name)}"
+  end
+
+  # The name of the partial index on *columns* of *table* whose predicate is *where*: the
+  # plain name, cut with its FNV-1a hash to leave room, then `_where_<digest>`. The digest
+  # follows the predicate's text, so a changed predicate builds a new index. The schema
+  # macro builds the same name at compile time.
+  def self.partial_index_name(table : String,
+                              columns : Enumerable(String),
+                              where : String) : String
+    suffix = "_where_#{digest(where)}"
+    name = "index_#{table}_on_#{columns.join("_and_")}"
+    limit = 63 - suffix.bytesize
+    name = "#{name[0, limit - 9]}_#{fnv8(name)}" if name.bytesize > limit
+    name + suffix
+  end
+
+  # Whether *name* is a partial index SugarORM named on *table*, and so its own to compare
+  # and drop.
+  def self.partial_index_name?(table : String, name : String) : Bool
+    name.starts_with?("index_#{table}_on_") && name.matches?(/_where_\d+\z/)
+  end
+
+  # The djb2 hash of *text*'s characters modulo 1000003, small enough for a macro to
+  # compute the same number.
+  def self.digest(text : String) : Int32
+    text.each_char.reduce(5381) { |hash, char| (hash * 33 + char.ord) % 1000003 }
   end
 
   # The FNV-1a 32-bit hash of *text*, as eight hex digits.

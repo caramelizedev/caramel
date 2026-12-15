@@ -138,6 +138,26 @@ describe SugarORM::Schema do
     Catalog.index_name("unit_bounds", ["c" * 43]).should eq(declared[2])
   end
 
+  it "names a partial index after its predicate, the same at compile time and at run time" do
+    indexes = SugarUnit::Login.__sugar_table.indexes
+    live = Catalog.partial_index_name("unit_logins", ["email"], "deleted_at IS NULL")
+    live.should match(/\Aindex_unit_logins_on_email_where_\d+\z/)
+    deleted = Catalog.partial_index_name("unit_logins", ["deleted_at"], "deleted_at IS NOT NULL")
+    long = Catalog.partial_index_name("unit_logins", ["c" * 43], "true")
+    long.bytesize.should eq(63)
+    long.should end_with("_where_#{Catalog.digest("true")}")
+    Catalog.partial_index_name?("unit_logins", long).should be_true
+    Catalog.partial_index_name?("unit_logins", "index_unit_logins_on_email").should be_false
+    Catalog.partial_index_name?("unit_logins", "index_other_on_email_where_1").should be_false
+    indexes.should eq([
+      Catalog::Index.new(live, ["email"], unique: true, where: "deleted_at IS NULL"),
+      Catalog::Index.new("index_unit_logins_on_email", ["email"]),
+      Catalog::Index.new(deleted, ["deleted_at"], where: "deleted_at IS NOT NULL"),
+      Catalog::Index.new(long, ["c" * 43], where: "true"),
+    ])
+    Catalog.digest("deleted_at IS NULL").should_not eq(Catalog.digest("deleted_at IS NOT NULL"))
+  end
+
   it "maps a unique violation on a shortened index to its column" do
     column = "c" * 43
     violation = SugarORM::UniqueViolation.new(nil, "unit_bounds",

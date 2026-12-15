@@ -117,6 +117,20 @@ cases = {
     "Remediation: declare `field tags : String` (or another supported type), " \
     "or store the type through a codec: `field tags : Array(String), codec: SomeCodec`.",
   ],
+  "compile_index_where_semicolon" => [
+    "compile_index_where_semicolon.cr:7:5",
+    "index where: takes one SQL condition without ';', like `where: \"deleted_at IS NULL\"`.",
+  ],
+  "compile_index_unknown_option" => [
+    "compile_index_unknown_option.cr:7:5",
+    "Unknown index option 'using'.",
+    "Remediation: an index takes `unique: true` and `where: \"SQL condition\"`.",
+  ],
+  "compile_upsert_partial_index" => [
+    "compile_upsert_partial_index.cr:15:3",
+    "Login has no unique index on email.",
+    "(a partial one, with `where:`, is no upsert target).",
+  ],
   "compile_enum_flags" => [
     "compile_enum_flags.cr:12:11",
     "Field 'perks' is the @[Flags] enum Perk, whose value can be several members at once.",

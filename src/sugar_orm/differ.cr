@@ -237,7 +237,8 @@ module SugarORM
       swapped = Set(String).new
       declared.indexes.each do |index|
         found = indexes[index.name]?
-        next if found == index
+        # A partial index's name carries its predicate, whose text PostgreSQL rewrites.
+        next if found && found.copy_with(where: index.where) == index
         if found
           # A live index under the swap name is reused only when it already has the
           # declared definition: CREATE … IF NOT EXISTS would skip any other.
@@ -369,6 +370,8 @@ module SugarORM
       indexes = OnlineIndexes.new
       plan.online.each do |operation|
         next unless operation.is_a?(AddIndex) && operation.index.unique
+        # A partial unique index backs no foreign key.
+        next if operation.index.where
         indexes[{operation.table, operation.index.columns.sort}] = operation.index
       end
       indexes

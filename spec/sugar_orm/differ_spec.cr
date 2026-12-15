@@ -392,6 +392,37 @@ describe SugarORM::Differ do
     plan.empty?.should be_true
   end
 
+  it "compares a partial index by name, and builds a new one when its predicate changes" do
+    name = ->(predicate : String) do
+      Catalog.partial_index_name("books", ["isbn"], predicate)
+    end
+    live_where = "(deleted_at IS NULL)"
+    live = Catalog::Index.new(name.call("deleted_at IS NULL"), ["isbn"], unique: true,
+      where: live_where)
+    same = live.copy_with(where: "deleted_at IS NULL")
+    Differ.diff([books(indexes: [same])], [books(indexes: [live])]).empty?.should be_true
+
+    archived = Catalog::Index.new(name.call("archived = false"), ["isbn"], unique: true,
+      where: "archived = false")
+    plan = Differ.diff([books(indexes: [archived])], [books(indexes: [live])])
+    plan.transactional.should be_empty
+    sql(plan.online).should eq([
+      %(CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "#{archived.name}" ) +
+      %(ON "books" ("isbn") WHERE (archived = false)),
+      %(DROP INDEX CONCURRENTLY IF EXISTS "#{live.name}"),
+    ])
+    migration = SugarORM::Migration.new(1_i64, "partial", sql(plan.online))
+    migration.transactional?.should be_false
+    SugarORM::Linter.lint([migration]).should be_empty
+
+    plain = same.copy_with(unique: false)
+    swapped = Differ.diff([books(indexes: [plain])], [books(indexes: [live])])
+    sql(swapped.online).first.should eq(
+      %(CREATE INDEX CONCURRENTLY IF NOT EXISTS "#{live.name}_swap" ) +
+      %(ON "books" ("isbn") WHERE (deleted_at IS NULL))
+    )
+  end
+
   it "changes indexes on existing tables in a separate CONCURRENTLY migration" do
     actual = books([nullable("isbn"), nullable("legacy")], [
       Catalog::Index.new("index_books_on_isbn", ["isbn"]),
@@ -662,14 +693,15 @@ describe SugarORM::Catalog do
     )
     check = Catalog::Check.new("check_books_pages", column: "pages", min: 0_i64, max: 9_i64)
     dates = Catalog::Check.new("check_books_dates", expression: "starts_at < ends_at")
-    tables = [books([email], [index], [key], ["legacy"], [check, dates])]
+    partial = Catalog::Index.new("index_books_on_email_where_1", ["email"], where: "x IS NULL")
+    tables = [books([email], [index, partial], [key], ["legacy"], [check, dates])]
     Catalog.from_json(Catalog.to_json(tables)).should eq(tables)
-    unnamed = %({"version":3,"tables":[{"name":"x"}]})
+    unnamed = %({"version":4,"tables":[{"name":"x"}]})
     expect_raises(ArgumentError, "invalid schema document") { Catalog.from_json(unnamed) }
   end
 
   it "refuses a schema document of an earlier version" do
-    earlier = %({"version":2,"tables":[]})
+    earlier = %({"version":3,"tables":[]})
     expect_raises(ArgumentError, "unsupported schema document version") do
       Catalog.from_json(earlier)
     end
