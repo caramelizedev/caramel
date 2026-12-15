@@ -53,6 +53,8 @@ module SugarORM
     @unique_constraints = [] of {String, String}
     # The constraint name, the column that takes the error and an explicit message.
     @check_constraints = [] of {String, String, String?}
+    # {foreign-key column, message}
+    @foreign_key_constraints = [] of {String, String}
     # The version a form or client says it loaded, when the schema is versioned.
     @expected_version : Int64? = nil
     @stale = false
@@ -431,6 +433,14 @@ module SugarORM
     def check_constraint(check : Symbol, *, on field : T::Field,
                          message : String = Wording.invalid) : Nil
       @check_constraints << {declared_check(check).name, T.__sugar_column(field), message}
+    end
+
+    # Maps a foreign-key violation (SQLSTATE 23503) of *field*'s key, the one `belongs_to`
+    # declares, to an error on it, instead of raising, when this changeset saves: the row
+    # it names is gone, or belongs to another tenant.
+    def foreign_key_constraint(field : T::Field,
+                               message : String = Wording.reference_missing) : Nil
+      @foreign_key_constraints << {T.__sugar_column(field), message}
     end
 
     # :nodoc:
@@ -830,26 +840,22 @@ module SugarORM
     end
 
     # Runs the write (or a no-change update's read); inside a transaction a changeset with
-    # unique or check constraints writes under a savepoint so a mapped violation leaves the
-    # transaction usable.
+    # unique, check or foreign-key constraints writes under a savepoint so a mapped violation
+    # leaves the transaction usable.
     # The block is captured so its query is compiled once, not once per path.
     private def write(&query : -> T?) : Nil
-      stored = if @unique_constraints.empty? && @check_constraints.empty?
-                 query.call
-               else
+      stored = if maps_violations?
                  begin
                    Repo.in_transaction? ? Repo.transaction { query.call } : query.call
                  rescue ex : UniqueViolation
-                   constraint = constraint_for(ex)
-                   raise ex unless constraint
-                   add_error(constraint[0], constraint[1])
-                   return
+                   return add_violation(ex, field_error(ex))
                  rescue ex : CheckViolation
-                   entry = check_for(ex)
-                   raise ex unless entry
-                   add_error(entry[1], entry[2] || range_message(entry[0]))
-                   return
+                   return add_violation(ex, field_error(ex))
+                 rescue ex : ForeignKeyViolation
+                   return add_violation(ex, field_error(ex))
                  end
+               else
+                 query.call
                end
       if stored
         @record = stored
@@ -857,6 +863,32 @@ module SugarORM
       else
         missing_row
       end
+    end
+
+    private def maps_violations? : Bool
+      !(@unique_constraints.empty? && @check_constraints.empty? &&
+        @foreign_key_constraints.empty?)
+    end
+
+    # Adds *error*, the field error *violation* becomes, or raises *violation* when this
+    # changeset maps it to none.
+    private def add_violation(violation : Error, error : {String, String}?) : Nil
+      error = error || raise violation
+      add_error(error[0], error[1])
+    end
+
+    # The field and message a violation becomes, or nil when this changeset maps none.
+    private def field_error(violation : UniqueViolation) : {String, String}?
+      constraint_for(violation)
+    end
+
+    private def field_error(violation : CheckViolation) : {String, String}?
+      entry = check_for(violation) || return
+      {entry[1], entry[2] || range_message(entry[0])}
+    end
+
+    private def field_error(violation : ForeignKeyViolation) : {String, String}?
+      reference_for(violation)
     end
 
     # The declared check constraint the violation names.
@@ -890,6 +922,12 @@ module SugarORM
       else
         Wording.invalid
       end
+    end
+
+    # The declared foreign-key constraint the violation names.
+    private def reference_for(violation : ForeignKeyViolation) : {String, String}?
+      table = T.__sugar_table_name
+      @foreign_key_constraints.find { |(column, _)| violation.on?(table, column) }
     end
 
     # The declared unique constraint whose column leads the violated index.

@@ -459,6 +459,39 @@ describe "SugarORM with PostgreSQL" do
     end
   end
 
+  it "maps a missing belongs_to row to an error on its key, in the default changeset" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      team = SugarSpec::Team.create!(name: "Acme")
+      missing = team.id + 1000
+      created = SugarSpec::Profile.create(bio: "Lost", team_id: missing)
+      created.saved?.should be_false
+      created.errors.should eq({"team_id" => ["does not exist"]})
+
+      profile = SugarSpec::Profile.create!(bio: "Found", team_id: team.id)
+      move = SugarSpec::Profile::DefaultChangeset.new(profile, team_id: missing)
+      moved = SugarORM::Repo.update(move)
+      moved.errors.should eq({"team_id" => ["does not exist"]})
+
+      SugarORM::Repo.transaction do
+        SugarSpec::Profile.create(bio: "Lost", team_id: missing).saved?.should be_false
+        SugarSpec::Profile.create!(bio: "Kept", team_id: team.id)
+      end
+      SugarSpec::Profile.query.order_by(:bio).to_a.map(&.bio).should eq(["Found", "Kept"])
+    end
+  end
+
+  it "raises ForeignKeyViolation when the changeset maps no foreign key" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      team = SugarSpec::Team.create!(name: "Acme")
+      error = expect_raises(SugarORM::ForeignKeyViolation) do
+        SugarSpec::User.create(email: "ann@acme.dev", team_id: team.id + 1000)
+      end
+      error.columns.should eq(["team_id"])
+      error.on?("sugar_users", "team_id").should be_true
+      error.on?("sugar_users", "email").should be_false
+    end
+  end
+
   it "preloads has_many, belongs_to and has_one with one query per association" do
     SugarSpec.with_tables(owner_url, runtime_url) do
       acme = SugarSpec::Team.create!(name: "Acme")

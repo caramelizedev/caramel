@@ -1661,6 +1661,11 @@ module SugarORM
               cs.check_constraint(:{{ check[:column].id }})
             {% end %}
           {% end %}
+          {% for key in foreign_keys %}
+            {% unless key[:tenant] %}
+              cs.foreign_key_constraint(:{{ key[:column].id }})
+            {% end %}
+          {% end %}
         end
       end
 
