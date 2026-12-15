@@ -4,7 +4,7 @@ require "../../src/latte/logs"
 
 describe Caramel::Latte::Logs do
   it "retains a bounded tail while an existing service descriptor keeps writing" do
-    root = File.join("/private/tmp", "latte-logs-#{Random::Secure.hex(6)}")
+    root = File.join(Dir.tempdir, "latte-logs-#{Random::Secure.hex(6)}")
     paths = Caramel::Latte::Paths.new(root)
     begin
       path = File.join(paths.logs_dir, "proxy.log")

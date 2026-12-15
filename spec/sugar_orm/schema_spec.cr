@@ -166,6 +166,45 @@ describe SugarORM::Schema do
     ])
   end
 
+  it "stores an enum field as text and checks it against a name that follows the members" do
+    desk = SugarUnit::Desk.__sugar_table
+    desk.columns.should eq([
+      Catalog::Column.new("id", "bigint", false, nil, primary: true, identity: true),
+      Catalog::Column.new("mood", "text", false, nil),
+      Catalog::Column.new("last_mood", "text", true, nil),
+    ])
+    mood, last_mood = desk.checks
+    mood.name.should match(/\Acheck_unit_desks_mood_\d+\z/)
+    mood.expression.should eq(%("mood" IN ('calm', 'busy', 'on_hold')))
+    last_mood.expression.should eq(%("last_mood" IN ('calm', 'busy', 'on_hold')))
+    digest = mood.name.lchop("check_unit_desks_mood_")
+    last_mood.name.should eq("check_unit_desks_last_mood_#{digest}")
+
+    later = SugarUnit::LaterDesk.__sugar_table.checks.first
+    later.expression.should eq(%("mood" IN ('calm', 'busy', 'on_hold', 'away')))
+    later.name.should match(/\Acheck_unit_desks_later_mood_\d+\z/)
+    later.name.lchop("check_unit_desks_later_mood_").should_not eq(digest)
+
+    words = SugarUnit::Desk::SugarWordsMood
+    words.sql_type.should eq("text")
+    words.encode(SugarUnit::Mood::OnHold).should eq("on_hold")
+    words.decode("on_hold").should eq(SugarUnit::Mood::OnHold)
+    ["OnHold", "Busy", "BUSY", "1", "", " busy"].each do |text|
+      expect_raises(ArgumentError, "is not a word of SugarUnit::Mood in mood") do
+        words.decode(text)
+      end
+    end
+
+    pinned = SugarUnit::PinnedDesk.__sugar_table.checks.first
+    pinned.expression.should eq(%("mood" IN ('Calm', 'busy', 'held')))
+    pinned.name.lchop("check_unit_desks_pinned_mood_").should_not eq(digest)
+    pinned_words = SugarUnit::PinnedDesk::SugarWordsMood
+    pinned_words.encode(SugarUnit::Mood::OnHold).should eq("held")
+    pinned_words.encode(SugarUnit::Mood::Calm).should eq("Calm")
+    pinned_words.decode("held").should eq(SugarUnit::Mood::OnHold)
+    expect_raises(ArgumentError, "is not a word") { pinned_words.decode("on_hold") }
+  end
+
   it "declares every concrete schema in the program, sorted by table name" do
     names = Catalog.declared.map(&.name)
     names.should eq(names.sort)

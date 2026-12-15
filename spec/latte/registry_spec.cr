@@ -25,13 +25,15 @@ describe Caramel::Latte::Paths do
       paths = Caramel::Latte::Paths.new(root)
 
       paths.root.should eq(File.realpath(root))
-      caches = File.join(Caramel::Latte::StateSecurity.user_home, "Library/Caches/Caramel")
+      home = Caramel::Latte::StateSecurity.user_home
+      caches = File.join(home, Caramel::Latte::Paths::RUNTIME_PARENT)
       paths.run_dir.should match(%r{\A#{Regex.escape(caches)}/[0-9a-f]{8}\z})
       longest = paths.run_dir.bytesize + Caramel::Latte::Paths::LONGEST_SOCKET.bytesize
       longest.should be <= Caramel::Latte::Paths::SOCKET_PATH_LIMIT
-      paths.control_socket.size.should be < 104
-      paths.site_run_dir("0123456789abcdef").size.should be < 104
-      paths.postgres_socket_dir.size.should be < 104
+      limit = Caramel::Latte::Paths::SOCKET_PATH_LIMIT
+      paths.control_socket.size.should be <= limit
+      paths.site_run_dir("0123456789abcdef").size.should be <= limit
+      paths.postgres_socket_dir.size.should be <= limit
 
       [
         paths.run_dir,
@@ -51,16 +53,19 @@ describe Caramel::Latte::Paths do
     end
   end
 
-  it "refuses a home whose runtime directory would make a socket path over 103 bytes" do
+  it "refuses a home whose runtime directory would make a socket path over the system's limit" do
     root = latte_temp_root
-    home = File.join(root, "h" * 60)
+    home = File.join(root, "h" * 70)
     Dir.mkdir(home, 0o700)
     begin
-      error = expect_raises(Caramel::Latte::PublicError, "macOS allows 103") do
+      limit = Caramel::Latte::Paths::SOCKET_PATH_LIMIT
+      allows = "#{Caramel::Latte::Paths::SYSTEM} allows #{limit}"
+      error = expect_raises(Caramel::Latte::PublicError, allows) do
         Caramel::Latte::Paths.new(root, home)
       end
       error.code.should eq("runtime_path_too_long")
-      File.exists?(File.join(home, "Library")).should be_false
+      top = Caramel::Latte::Paths::RUNTIME_PARENT.split('/').first
+      File.exists?(File.join(home, top)).should be_false
     ensure
       FileUtils.rm_rf(root)
     end

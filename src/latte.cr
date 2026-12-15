@@ -52,7 +52,7 @@ begin
       end
       sleep 100.milliseconds
     end
-    puts "Latte now starts when you log in (#{item.plist}), and is running."
+    puts "Latte now starts when you log in (#{item.file}), and is running."
   when ["service", "uninstall"]
     item = Caramel::Latte::LoginItem.new([] of String)
     if item.uninstall
