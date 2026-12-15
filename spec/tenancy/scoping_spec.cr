@@ -52,6 +52,13 @@ describe "A tenanted schema" do
     Tenancy.without { Book.query.to_a.map(&.title) }.should eq(["Globex Guide"])
   end
 
+  it "updates only the bound tenant's rows" do
+    acme, _ = two_tenants
+    Tenancy.with(acme) { Book.query.update_all(title: "Renamed") }.should eq(1)
+    titles = Tenancy.without { Book.query.to_a.map(&.title).sort! }
+    titles.should eq(["Globex Guide", "Renamed"])
+  end
+
   it "keeps the scope outside an or" do
     acme, _ = two_tenants
     titles = Tenancy.with(acme) do

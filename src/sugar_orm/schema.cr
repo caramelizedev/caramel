@@ -1539,6 +1539,43 @@ module SugarORM
           new.where({{ where_forwarded.join(", ").id }})
         end
 
+        {% settable = columns.reject do |column|
+             column[:system] || versions.includes?(column[:name])
+           end %}
+        {% unless settable.empty? %}
+          {% update_signature = settable.map do |column|
+               type = column[:type]
+               if column[:codec]
+                 sugar = "::#{@type}::SugarType#{column[:name].camelcase.id}"
+                 type = column[:nullable] ? "#{sugar.id} | ::Nil" : sugar
+               end
+               "#{column[:name].id} : #{type.id} | ::SugarORM::Unset = ::SugarORM::UNSET"
+             end.join(", ") %}
+          {% update_forwarded = settable.map do |column|
+               "#{column[:name].id}: #{column[:name].id}"
+             end %}
+
+          # Sets the named fields on every matching row in one UPDATE and returns how many
+          # rows it changed. The fields are checked against the columns at compile time; a
+          # key, a tenant column, a version or a timestamp is not one of them. The version
+          # counts up and `updated_at` is set, as an update's are. No changeset runs, so no
+          # validation does: the database's constraints still raise.
+          def update_all(*, {{ update_signature.id }}) : ::Int64
+            __sugar_changes = {} of ::String => ::SugarORM::Value
+            {% for column in settable %}
+              unless {{ column[:name].id }}.is_a?(::SugarORM::Unset)
+                __sugar_changes[{{ column[:name] }}] =
+                  ::{{ @type }}.__sugar_encode_{{ column[:name].id }}({{ column[:name].id }})
+              end
+            {% end %}
+            __sugar_update_all(__sugar_changes)
+          end
+
+          def update_all(db : ::SugarORM::Handle, *, {{ update_signature.id }}) : ::Int64
+            ::SugarORM::Repo.using(db) { update_all({{ update_forwarded.join(", ").id }}) }
+          end
+        {% end %}
+
         {% unless nullable.empty? %}
           {% guarded = nullable.map_with_index do |column, index|
                "#{column[:name].id} : V#{index}"

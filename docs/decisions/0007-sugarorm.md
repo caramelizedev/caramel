@@ -33,6 +33,7 @@ An application needs pure schemas, association safety at compile time, explicit 
 21. **A band names a range of a numeric field once.** `band copies, scarce: 1..3, plenty: 4..` makes an enum keyword `where` takes; bands of one field may not overlap.
 22. **`Repo.insert_all` writes many insert changesets of one class in one statement per set of columns.** Each is validated as an insert is, none is written when one is invalid, and each column travels as one array through `unnest`.
 23. **An enum field stores each member as a word in text, behind a check that lists the words.** The word is the member's name in snake_case unless `words:` pins another; the check's name ends in a digest of the words, so a changed list replaces it; a `@[Flags]` enum and a default fail compilation.
+24. **`update_all` sets fields on every row a query matches in one statement.** Its keywords are the columns other than the key, the tenant column, the version and the timestamps, checked at compile time. It counts the version up and sets `updated_at`, runs no changeset, and refuses a lock, a limit, an offset and joins.
 
 ## Reasons
 
@@ -69,3 +70,4 @@ An application needs pure schemas, association safety at compile time, explicit 
 - A range named once cannot drift between the queries that use it; an overlap would put one value in two bands.
 - `unnest` keeps one SQL text for any number of rows, so one prepared statement serves every batch, and no batch reaches PostgreSQL's limit of 65,535 binds.
 - A constraint a statement breaks cannot name its row, so `insert_all` raises it instead of marking a changeset.
+- A bulk change that loads each row costs one statement per row, and raw SQL leaves out the tenant's condition a query adds. `update_all` validates nothing because a changeset validates one record's change; the database's constraints still hold, and a changeset loaded before the update sees the version moved. Rejected: a limit on `update_all`, which changes rows in an order the caller did not choose.
