@@ -1608,6 +1608,23 @@ module SugarORM
             new.preload(association)
           end
 
+          {% if association[:kind] != "belongs_to" %}
+            {% scoped = association[:kind] == "has_many" ? "HasMany" : "HasOne" %}
+            # Preloads only the {{ preloaded }} rows *query* keeps, in its order: its
+            # conditions and orders join the one statement the preload runs.
+            def preload(association : Preload{{ camel.id }},
+                        query : ::SugarORM::Query({{ preloaded }}, NamedTuple()))
+              loader = ::SugarORM::{{ scoped.id }}({{ model.id }}, {{ preloaded }},
+                {{ model.id }}::PrimaryKey).new({{ foreign_key }}, query.__sugar_preload_scope)
+              QueryOf.new(@clauses, @preloads.merge({{ association[:name].id }}: loader))
+            end
+
+            def self.preload(association : Preload{{ camel.id }},
+                             query : ::SugarORM::Query({{ preloaded }}, NamedTuple()))
+              new.preload(association, query)
+            end
+          {% end %}
+
           {% if association[:kind] == "belongs_to" %}
             # An INNER JOIN with the rows of {{ preloaded }} that *parent* matches (every row
             # by default): this query keeps the rows whose {{ association[:key].id }} holds

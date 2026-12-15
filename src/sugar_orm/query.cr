@@ -122,8 +122,9 @@ module SugarORM
 
   # Numbers the `?` of each fragment `$1`, `$2`, … in the order the fragments are written.
   class PlaceholderCounter
-    def initialize
-      @count = 0
+    # *taken* placeholders already stand before the first fragment.
+    def initialize(taken : Int32 = 0)
+      @count = taken
     end
 
     def number(sql : String) : String
@@ -456,6 +457,19 @@ module SugarORM
         io << ")"
       end
       ::SugarORM::Condition.new(sql, predicates.flat_map(&.values))
+    end
+
+    # The conditions and orders a preload of `T` rows adds to its own statement; public for
+    # that call only. A limit or an offset would apply to every owner's rows together.
+    def __sugar_preload_scope : ::SugarORM::PreloadScope
+      refuse_lock("a preload's query")
+      unless @clauses.joins.empty? && @clauses.limit.nil? && @clauses.offset.nil?
+        raise ArgumentError.new(
+          "preload takes a query without joins, limit or offset; " \
+          "a limit would count every owner's rows together"
+        )
+      end
+      ::SugarORM::PreloadScope.new(@clauses.conditions, @clauses.orders)
     end
 
     # The join `joins` adds to a query over another schema; public for that call only. The
