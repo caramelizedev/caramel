@@ -58,6 +58,16 @@ cases = {
     "compile_update_all_nil.cr:3:",
     "no overload matches 'Team::QueryOf(NamedTuple())#update_all', name: Nil",
   ],
+  "compile_or_other_schema" => [
+    "compile_or_other_schema.cr:3:",
+    "expected argument #1 to 'Team::QueryOf(NamedTuple())#or' to be " \
+    "SugarORM::Query(Team, NamedTuple()), not User::QueryOf(NamedTuple())",
+  ],
+  "compile_or_preloaded" => [
+    "compile_or_preloaded.cr:3:",
+    "expected argument #1 to 'Team::QueryOf(NamedTuple())#or' to be " \
+    "SugarORM::Query(Team, NamedTuple()), not Team::QueryOf(NamedTuple(users:",
+  ],
   "compile_wrong_where_type" => [
     "compile_wrong_where_type.cr:3:",
     "no overload matches 'Team::QueryOf(NamedTuple()).where', seats: String",

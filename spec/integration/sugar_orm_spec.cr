@@ -1143,6 +1143,60 @@ describe "SugarORM with PostgreSQL" do
     end
   end
 
+  it "opens a transaction at the isolation level it is given, before the block's first statement" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      level = {level: String}
+      show = "SELECT current_setting('transaction_isolation') AS level"
+      SugarORM::Repo.transaction { SugarORM.sql(show, as: level).first[:level] }
+        .should eq("read committed")
+      {repeatable_read: "repeatable read", serializable: "serializable"}.each do |name, shown|
+        read = SugarORM::Repo.transaction(isolation: name) do
+          SugarORM.sql(show, as: level).first[:level]
+        end
+        read.should eq(shown)
+      end
+      SugarSpec.statements do
+        SugarORM::Repo.transaction(isolation: :serializable, read_only: true) do
+          SugarSpec::Team.query.count
+        end
+      end.should eq(1)
+      expect_raises(ArgumentError, "isolation must be :read_committed, :repeatable_read or " \
+                                   ":serializable, not :snapshot") do
+        SugarORM::Repo.transaction(isolation: :snapshot) { }
+      end
+    end
+  end
+
+  it "keeps a savepoint at its transaction's level, and refuses another" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      SugarORM::Repo.transaction(isolation: :serializable) do
+        SugarORM::Repo.transaction(isolation: :serializable) { SugarSpec::Team.create!(name: "A") }
+        message = "Repo.transaction(isolation: :repeatable_read) runs inside a transaction " \
+                  "at serializable"
+        expect_raises(ArgumentError, message) do
+          SugarORM::Repo.transaction(isolation: :repeatable_read) { }
+        end
+      end
+      SugarSpec::Team.query.count.should eq(1)
+    end
+  end
+
+  it "refuses writes in a read-only transaction, or only in a read-only savepoint" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      expect_raises(PQ::PQError, "cannot execute INSERT in a read-only transaction") do
+        SugarORM::Repo.transaction(read_only: true) { SugarSpec::Team.create!(name: "A") }
+      end
+      SugarORM::Repo.transaction do
+        SugarSpec::Team.create!(name: "B")
+        expect_raises(PQ::PQError, "cannot execute DELETE in a read-only transaction") do
+          SugarORM::Repo.transaction(read_only: true) { SugarSpec::Team.query.delete_all }
+        end
+        SugarSpec::Team.create!(name: "C")
+      end
+      SugarSpec::Team.query.order_by(:name).to_a.map(&.name).should eq(["B", "C"])
+    end
+  end
+
   it "refuses to lock outside a transaction and to count through a lock" do
     SugarSpec.with_tables(owner_url, runtime_url) do
       team = SugarSpec::Team.create!(name: "Acme")
@@ -1232,6 +1286,43 @@ describe "SugarORM with PostgreSQL" do
       expect_raises(SugarORM::UniqueViolation) { teams.update_all(name: "Same") }
       teams.order_by(:name).to_a.map(&.name).should eq(["Acme", "Brew"])
     end
+  end
+
+  it "keeps the rows either query matches with or, and ANDs what follows" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      SugarSpec::Team.create!(name: "Acme", seats: 3)
+      SugarSpec::Team.create!(name: "Brew", seats: 8, archived: true)
+      SugarSpec::Team.create!(name: "Cask", seats: 8, billing_email: "pay@cask.test")
+      SugarSpec::Team.create!(name: "Dram", seats: 8)
+      teams = SugarSpec::Team.query
+      names = ->(query : SugarSpec::Team::QueryOf(NamedTuple())) do
+        query.order_by(:name).to_a.map(&.name)
+      end
+      either = teams.where("seats < ?", 5).or(teams.where(archived: true))
+      either.to_sql.should end_with(%(WHERE ((((seats < $1))) OR (("archived" = $2)))))
+      either.where(seats: 8).to_sql.should end_with(%(("archived" = $2)\)\) AND "seats" = $3))
+      names.call(either).should eq(["Acme", "Brew"])
+      names.call(either.where(seats: 8)).should eq(["Brew"])
+      names.call(either.rest).should eq(["Cask", "Dram"])
+      no_email = teams.where(billing_email: nil, seats: 8).or(teams.where(name: "Cask"))
+      names.call(no_email).should eq(["Brew", "Cask", "Dram"])
+      names.call(teams.where(name: "Acme").or(teams.where(name: "Dram").or(teams.where(seats: 3))))
+        .should eq(["Acme", "Dram"])
+    end
+  end
+
+  it "refuses an or without conditions, or whose other query orders, limits, joins or locks" do
+    teams = SugarSpec::Team.query
+    acme = teams.where(name: "Acme")
+    expect_raises(ArgumentError, "or takes a query with conditions") { teams.or(acme) }
+    expect_raises(ArgumentError, "or takes a query with conditions to add") { acme.or(teams) }
+    expect_raises(ArgumentError, "or takes a query without limit or offset") do
+      acme.limit(1).or(acme)
+    end
+    message = "or adds only the other query's conditions"
+    expect_raises(ArgumentError, message) { acme.or(acme.order_by(:name)) }
+    expect_raises(ArgumentError, message) { acme.or(acme.limit(1)) }
+    expect_raises(ArgumentError, message) { acme.or(acme.lock) }
   end
 
   it "rejects an update of a record that changed since it was loaded" do
