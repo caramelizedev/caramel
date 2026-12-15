@@ -66,6 +66,7 @@ def exercise(db : DB::Database)
   Team::Query.each(db) { |row| row.id }
   Team.query.exists?(db) && Team.query.delete_all(db)
   Team.query.where(users: User.query.where(email: "a@b.c"), profile: not(Profile.query)).to_a(db)
+  Team.query.preload(:users).where(seats: 3).or(Team.query.where(archived: true)).to_a(db)
 end
 
 exercise(DB.open("postgres://unused@localhost/unused")) if ARGV.includes?("--never")

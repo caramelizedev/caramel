@@ -66,6 +66,14 @@ describe "A tenanted schema" do
     end
   end
 
+  it "keeps the scope outside an or" do
+    acme, _ = two_tenants
+    titles = Tenancy.with(acme) do
+      Book.query.where(isbn: "111").or(Book.query.where(isbn: "222")).to_a.map(&.title)
+    end
+    titles.should eq(["Acme Atlas"])
+  end
+
   it "preloads an association within the bound tenant" do
     acme, _ = two_tenants
     Tenancy.with(acme) do

@@ -226,6 +226,43 @@ module SugarORM
       self.class.new(@clauses.copy_with(conditions: [complement]), @preloads)
     end
 
+    # The rows this query matches, and the rows *other* matches: their conditions, each joined
+    # by AND, become one `(…) OR (…)`, written where both name the same schema's columns.
+    # This query's orders, joins, preloads and lock stay; *other* brings only its conditions,
+    # so it may not order, limit, join, lock or preload. A tenant's condition is added when
+    # the query runs, outside the OR, so neither half can reach another tenant's rows.
+    def or(other : ::SugarORM::Query(T, NamedTuple())) : self
+      mine = @clauses
+      theirs = other.@clauses
+      refuse_or_without_conditions(mine, "or takes a query with conditions")
+      refuse_or_without_conditions(theirs, "or takes a query with conditions to add")
+      unless mine.limit.nil? && mine.offset.nil?
+        raise ArgumentError.new("or takes a query without limit or offset")
+      end
+      if theirs.lock || !(theirs.orders.empty? && theirs.joins.empty?) ||
+         !(theirs.limit.nil? && theirs.offset.nil?)
+        raise ArgumentError.new(
+          "or adds only the other query's conditions; " \
+          "order, limit, join and lock the query or is called on"
+        )
+      end
+      either = ::SugarORM::Condition.new(
+        "(#{or_half(mine)} OR #{or_half(theirs)})",
+        mine.conditions.flat_map(&.values) + theirs.conditions.flat_map(&.values),
+        (mine.conditions + theirs.conditions).any?(&.nullable))
+      self.class.new(@clauses.copy_with(conditions: [either]), @preloads)
+    end
+
+    private def refuse_or_without_conditions(clauses : ::SugarORM::Clauses, message : String)
+      raise ArgumentError.new(message) if clauses.conditions.empty?
+    end
+
+    # One side of an OR, parenthesised whole and per condition, as a condition's SQL may hold
+    # an OR of its own.
+    private def or_half(clauses : ::SugarORM::Clauses) : String
+      "(#{clauses.conditions.map { |condition| "(#{condition.sql})" }.join(" AND ")})"
+    end
+
     # The SELECT this query runs (before preloads), for inspection.
     def to_sql : String
       String.build do |io|
