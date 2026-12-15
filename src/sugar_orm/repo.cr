@@ -196,6 +196,13 @@ module SugarORM
       end
     end
 
+    # The isolation levels `transaction(isolation:)` takes, as PostgreSQL names them.
+    ISOLATION_LEVELS = {
+      read_committed:  "READ COMMITTED",
+      repeatable_read: "REPEATABLE READ",
+      serializable:    "SERIALIZABLE",
+    }
+
     # Runs the block in a transaction; a nested call opens a savepoint. Raising
     # rolls back and re-raises, except `Repo.rollback`, which returns nil.
     #
@@ -204,19 +211,34 @@ module SugarORM
     # (`TransactionConflict`: a serialization failure or a deadlock). It runs at
     # most `retries` more times and re-raises the last conflict. The block must
     # be safe to run again: whatever it did outside the database is not undone.
-    def self.transaction(retries : Int32 = 0, &)
+    #
+    # `isolation:` sets the level, `:read_committed`, `:repeatable_read` or `:serializable`,
+    # before the block's first statement; without it the transaction has the server's
+    # default, READ COMMITTED unless configured otherwise. A savepoint keeps its
+    # transaction's level, so a nested call that names another raises `ArgumentError`.
+    # `read_only: true` refuses writes to tables other than temporary ones, in the
+    # transaction or only in the savepoint a nested call opens.
+    def self.transaction(retries : Int32 = 0,
+                         isolation : Symbol? = nil,
+                         read_only : Bool = false,
+                         &)
       raise ArgumentError.new("retries must not be negative") if retries < 0
+      level = isolation.try { |name| isolation_level(name) }
       if current = Fiber.current.__sugar_transaction
         if retries > 0
           raise ArgumentError.new(
             "Repo.transaction(retries:) runs only outside a transaction: " \
             "a savepoint cannot retry what its transaction already did")
         end
-        current.transaction { |nested| within(nested.connection, nested) { yield } }
+        refuse_other_level(current.connection, isolation, level) if level
+        current.transaction do |nested|
+          set_mode(nested.connection, nil, read_only)
+          within(nested.connection, nested) { yield }
+        end
       else
         attempts = 0
         loop do
-          break outermost { yield }
+          break outermost(level, read_only) { yield }
         rescue error : TransactionConflict
           attempts += 1
           raise error if attempts > retries
@@ -226,14 +248,47 @@ module SugarORM
 
     # The outermost transaction. COMMIT can fail on its own (SQLSTATE 40001), so
     # an error the block did not raise is mapped here.
-    private def self.outermost(&)
+    private def self.outermost(level : String?, read_only : Bool, &)
       connection do |connection|
         connection.transaction do |transaction|
+          set_mode(connection, level, read_only)
           within(connection, transaction) { yield }
         end
       end
     rescue error : PQ::PQError
       raise mapped(error)
+    end
+
+    private def self.isolation_level(name : Symbol) : String
+      ISOLATION_LEVELS.each { |key, level| return level if key == name }
+      raise ArgumentError.new(
+        "isolation must be :read_committed, :repeatable_read or :serializable, " \
+        "not #{name.inspect}")
+    end
+
+    # SET TRANSACTION, the first statement of the transaction or savepoint it opens, when the
+    # caller asked for a level or for read only. Like BEGIN, it is not counted.
+    private def self.set_mode(connection : ::DB::Connection,
+                              level : String?,
+                              read_only : Bool) : Nil
+      modes = [] of String
+      modes << "ISOLATION LEVEL #{level}" if level
+      modes << "READ ONLY" if read_only
+      connection.exec("SET TRANSACTION #{modes.join(" ")}") unless modes.empty?
+    end
+
+    # A savepoint runs at its transaction's level; asking for another is a mistake the caller
+    # can see, where PostgreSQL would refuse it as `must not be called in a subtransaction`.
+    private def self.refuse_other_level(connection : ::DB::Connection,
+                                        isolation : Symbol?,
+                                        level : String) : Nil
+      current = connection.query_one("SELECT current_setting('transaction_isolation')", as: String)
+      return if current.upcase == level
+      raise ArgumentError.new(
+        "Repo.transaction(isolation: #{isolation.inspect}) runs inside a transaction at " \
+        "#{current}, and a savepoint keeps its transaction's level.\n" \
+        "Remediation: pass isolation: to the outermost Repo.transaction; in a Corretto " \
+        "example, which runs in a savepoint, tag the example `catalog`.")
     end
 
     def self.rollback : NoReturn
