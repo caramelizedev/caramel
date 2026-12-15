@@ -19,6 +19,10 @@ module Caramel::Latte
     # pg_upgrade copies or clones every file of the previous cluster.
     UPGRADE_TIMEOUT = 30.minutes
     MAX_CONNECTIONS = 64
+    # How STRATEGY FILE_COPY copies a branch's files. macOS clones them
+    # copy-on-write (APFS clonefile). conda-forge's Linux PostgreSQL is built
+    # without copy_file_range, so it accepts only copy there (#334).
+    FILE_COPY_METHOD = {% if flag?(:darwin) %} "clone" {% else %} "copy" {% end %}
     # The schema of `pg_stat_statements` in the development database (ADR 0012).
     STATISTICS_SCHEMA          = "caramel_stats"
     PRELOADED_LIBRARIES        = "pg_stat_statements,auto_explain"
@@ -682,7 +686,7 @@ module Caramel::Latte
           AND current_setting('log_parameter_max_length_on_error') = '0'
           AND current_setting('shared_preload_libraries') = '#{PRELOADED_LIBRARIES}'
           AND current_setting('pg_stat_statements.track_utility') = 'off'
-          AND current_setting('file_copy_method') = 'clone';
+          AND current_setting('file_copy_method') = '#{FILE_COPY_METHOD}';
         SQL
       run_admin_psql(sql).strip == "t"
     rescue
@@ -991,8 +995,8 @@ module Caramel::Latte
         auto_explain.log_analyze = off
         auto_explain.log_format = text
         auto_explain.log_parameter_max_length = 0
-        # STRATEGY FILE_COPY branches clone files copy-on-write (APFS clonefile).
-        file_copy_method = clone
+        # How STRATEGY FILE_COPY branches copy files (FILE_COPY_METHOD).
+        file_copy_method = #{FILE_COPY_METHOD}
         CONF
       config_text = File.read(config)
       managed_text = managed_block.strip

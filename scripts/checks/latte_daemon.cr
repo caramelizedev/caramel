@@ -154,7 +154,7 @@ module Caramel::Checks::LatteDaemon
     home = File.join(base, "home")
     # The per-user state a plain `frappe` or `latte` uses under this HOME.
     # Most phases name it with CARAMEL_HOME; the on-demand phase does not.
-    root = File.join(home, "Library/Application Support/Caramel")
+    root = Path[Caramel::Latte::Paths::DEFAULT_ROOT].expand(home: home).to_s
     Dir.mkdir_p(root, 0o700)
     runtime = Checks.runtime_root(root)
     socket = File.join(runtime, "latte.sock")
