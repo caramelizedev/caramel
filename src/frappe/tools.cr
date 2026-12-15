@@ -6,7 +6,12 @@ require "../latte/toolchain"
 
 module Caramel::Frappe
   class Tools
-    COMPILER = "data/installs/github-caramelizedev-caramel-crystal/1.22.3-caramel.1/crystal"
+    # Caramel's build of Crystal on macOS; the official archive on Linux (ADR 0001).
+    COMPILER = {% if flag?(:darwin) %}
+                 "data/installs/github-caramelizedev-caramel-crystal/1.22.3-caramel.1/crystal"
+               {% else %}
+                 "data/installs/http-crystal/1.22.3-1/bin/crystal"
+               {% end %}
 
     getter framework_root : String
     getter toolchain : Latte::Toolchain
