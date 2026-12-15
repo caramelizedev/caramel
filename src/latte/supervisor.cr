@@ -1,4 +1,5 @@
 require "./server"
+require "./host"
 require "./postgres"
 require "./dns"
 require "./proxy"
@@ -195,7 +196,7 @@ module Caramel::Latte
     # The listener on *port* as lsof reports it: command name and pid, or
     # "another process" when lsof lists none (the owner exited, or lsof failed).
     private def port_owner(port : Int32, udp : Bool) : String
-      command = ["/usr/sbin/lsof", "-nP", "-Fpcn", udp ? "-iUDP:#{port}" : "-iTCP:#{port}"]
+      command = [Host::LSOF, "-nP", "-Fpcn", udp ? "-iUDP:#{port}" : "-iTCP:#{port}"]
       command << "-sTCP:LISTEN" unless udp
       result = ProcessRunner.run(command, timeout: 5.seconds)
       # One p (pid) and c (command) line per process, then an n (name) line per

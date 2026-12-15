@@ -1,0 +1,109 @@
+#!/bin/sh
+# Installs Caramel's toolchain on Linux (ADR 0001). It fetches mise, checked
+# against tools/toolchain/mise-linux.sha256, and has mise install the locked
+# Crystal compiler, which builds the installer,
+# tools/installer/install_toolchain_linux.cr, that does the rest. Both share
+# one download cache, so the compiler downloads once.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+
+if [ "$(id -u)" -eq 0 ]; then
+    echo 'Run scripts/install-toolchain as the user who develops Caramel, not as root.' >&2
+    exit 1
+fi
+case $(uname -m) in
+    x86_64 | amd64) PLATFORM=linux-x64 ;;
+    aarch64 | arm64) PLATFORM=linux-arm64 ;;
+    *) echo "Caramel's toolchain supports x86_64 and aarch64 Linux, not $(uname -m)." >&2; exit 1 ;;
+esac
+for TOOL in cc curl tar sha256sum; do
+    if ! command -v "$TOOL" > /dev/null 2>&1; then
+        echo "scripts/install-toolchain needs $TOOL; install it with your system's package manager." >&2
+        exit 1
+    fi
+done
+
+PINS=$ROOT/tools/toolchain/mise-linux.sha256
+PIN=$(awk -v suffix="-$PLATFORM" 'NF == 2 &&
+    substr($2, length($2) - length(suffix) + 1) == suffix { print $1, $2; exit }' "$PINS")
+SUM=${PIN%% *}
+NAME=${PIN#* }
+VERSION=${NAME#mise-}
+VERSION=${VERSION%%-linux-*}
+case $SUM in
+    [0-9a-f]*) [ ${#SUM} -eq 64 ] || SUM= ;;
+    *) SUM= ;;
+esac
+if [ -z "$SUM" ] || [ "$NAME" = "$PIN" ]; then
+    echo "$PINS pins no mise for $PLATFORM" >&2
+    exit 1
+fi
+
+# mise, the compiler it installs and the download cache the installer reuses
+# stay in the user's cache, so a rerun downloads nothing again.
+CACHE=${XDG_CACHE_HOME:-${HOME:?HOME is not set}/.cache}
+case $CACHE in
+    /*) ;;
+    *) echo 'XDG_CACHE_HOME must be an absolute path' >&2; exit 1 ;;
+esac
+CACHE=$CACHE/caramel/bootstrap
+mkdir -p "$CACHE/mise/config" "$CACHE/downloads"
+chmod 700 "$CACHE" "$CACHE/downloads"
+MISE=$CACHE/$NAME
+
+TEMP=
+trap '[ -z "$TEMP" ] || rm -rf -- "$TEMP"' 0
+verified() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(sha256sum < "$1" | cut -c1-64)" = "$SUM" ]
+}
+if ! verified "$MISE"; then
+    TEMP=$(mktemp -d "$CACHE/.download-XXXXXX")
+    echo "Downloading mise $VERSION for $PLATFORM" >&2
+    curl --fail --silent --show-error --location --proto =https --proto-redir =https \
+        --connect-timeout 15 --max-time 600 --retry 2 --output "$TEMP/$NAME" \
+        "https://github.com/jdx/mise/releases/download/$VERSION/$NAME"
+    if ! verified "$TEMP/$NAME"; then
+        echo "The downloaded $NAME does not match its pinned SHA-256; nothing was installed." >&2
+        exit 1
+    fi
+    chmod 700 "$TEMP/$NAME"
+    mv -f "$TEMP/$NAME" "$MISE"
+    rm -rf -- "$TEMP"
+    TEMP=
+fi
+
+# mise sees only the toolchain's own configuration and lock, as it does when
+# the installer runs it.
+: > "$CACHE/mise/config/empty.toml"
+bootstrap_mise() {
+    (cd "$ROOT/tools/toolchain" && env -i \
+        ${HOME:+"HOME=$HOME"} ${USER:+"USER=$USER"} ${LOGNAME:+"LOGNAME=$LOGNAME"} \
+        ${TMPDIR:+"TMPDIR=$TMPDIR"} ${HTTPS_PROXY:+"HTTPS_PROXY=$HTTPS_PROXY"} \
+        ${https_proxy:+"https_proxy=$https_proxy"} ${NO_PROXY:+"NO_PROXY=$NO_PROXY"} \
+        ${no_proxy:+"no_proxy=$no_proxy"} ${SSL_CERT_FILE:+"SSL_CERT_FILE=$SSL_CERT_FILE"} \
+        PATH=/usr/bin:/bin LANG=C.UTF-8 TERM=dumb \
+        MISE_DATA_DIR="$CACHE/mise/data" MISE_CACHE_DIR="$CACHE/downloads" \
+        MISE_STATE_DIR="$CACHE/mise/state" MISE_CONFIG_DIR="$CACHE/mise/config" \
+        MISE_SYSTEM_CONFIG_DIR="$CACHE/mise/config" MISE_SYSTEM_DATA_DIR="$CACHE/mise/data" \
+        MISE_GLOBAL_CONFIG_FILE="$CACHE/mise/config/empty.toml" \
+        MISE_SYSTEM_CONFIG_FILE="$CACHE/mise/config/empty.toml" \
+        MISE_OVERRIDE_CONFIG_FILENAMES=caramel-toolchain.toml \
+        MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES=none MISE_CEILING_PATHS="$ROOT/tools" \
+        MISE_ENV= MISE_NO_ENV=1 MISE_NO_HOOKS=1 MISE_AUTO_ENV=0 MISE_ENV_CONF_D=0 \
+        MISE_NETRC=0 MISE_AUTO_INSTALL=0 MISE_PARANOID=1 MISE_COLOR=0 \
+        "$MISE" "$@")
+}
+bootstrap_mise trust --quiet caramel-toolchain.toml
+bootstrap_mise install --locked http:crystal
+COMPILER=$(bootstrap_mise where http:crystal)/bin/crystal
+
+BIN=$ROOT/bin/install-toolchain-linux
+STALE=$(find "$ROOT/tools/installer" "$PINS" \( -name '*.cr' -o -name mise-linux.sha256 \) \
+    -newer "$BIN" 2> /dev/null || echo missing)
+if [ ! -x "$BIN" ] || [ -n "$STALE" ]; then
+    mkdir -p "$ROOT/bin"
+    echo 'Building the toolchain installer' >&2
+    CRYSTAL_CACHE_DIR=$CACHE/crystal-cache "$COMPILER" build --no-debug \
+        "$ROOT/tools/installer/install_toolchain_linux.cr" -o "$BIN"
+fi
+exec "$BIN" --mise-binary "$MISE" --download-cache "$CACHE/downloads" "$@"

@@ -99,7 +99,8 @@ describe "Latte managed PostgreSQL" do
       setting.call("log_parameter_max_length").should eq("0")
       setting.call("log_parameter_max_length_on_error").should eq("0")
       db.query_one(limit, as: Int32).should eq(1)
-      db.query_one("SHOW file_copy_method", as: String).should eq("clone")
+      db.query_one("SHOW file_copy_method", as: String)
+        .should eq(Caramel::Latte::Postgres::FILE_COPY_METHOD)
     ensure
       db.close
     end

@@ -122,6 +122,41 @@ module SugarUnit
     end
   end
 
+  enum Mood
+    Calm
+    Busy
+    OnHold
+  end
+
+  enum MoodLater
+    Calm
+    Busy
+    OnHold
+    Away
+  end
+
+  struct Desk < SugarORM::Schema
+    schema "unit_desks" do
+      field id : Int64, primary: true
+      field mood : Mood
+      field last_mood : Mood?
+    end
+  end
+
+  struct LaterDesk < SugarORM::Schema
+    schema "unit_desks_later" do
+      field id : Int64, primary: true
+      field mood : MoodLater
+    end
+  end
+
+  struct PinnedDesk < SugarORM::Schema
+    schema "unit_desks_pinned" do
+      field id : Int64, primary: true
+      field mood : Mood, words: {on_hold: "held", calm: "Calm"}
+    end
+  end
+
   struct Shelf < SugarORM::Schema
     schema "unit_shelves" do
       field id : Int64, primary: true

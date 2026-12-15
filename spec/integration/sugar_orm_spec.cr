@@ -83,6 +83,20 @@ module SugarSpec
     end
   end
 
+  enum ParcelStatus
+    Pending
+    Shipped
+    OnHold
+  end
+
+  struct Parcel < SugarORM::Schema
+    schema "sugar_parcels" do
+      field id : Int64, primary: true
+      field status : ParcelStatus
+      field returned_as : ParcelStatus?, words: {pending: "waiting"}
+    end
+  end
+
   struct Shelf < SugarORM::Schema
     schema "sugar_shelves" do
       field id : Int64, primary: true
@@ -155,6 +169,14 @@ module SugarSpec
     end
   end
 
+  class Parcel::Dispatch < SugarORM::Changeset(Parcel)
+    param status : ParcelStatus
+
+    def validate(cs)
+      cs.validate_inclusion(:status, in: [ParcelStatus::Shipped, ParcelStatus::OnHold])
+    end
+  end
+
   class Shelf::CreateChangeset < SugarORM::Changeset(Shelf)
     param stock : Int32
     param reserved : Int32
@@ -205,22 +227,23 @@ module SugarSpec
       owner.exec(quotes)
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Deadline.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Shelf.__sugar_table))
+      owner.exec(SugarORM::DDL.create_table(SugarSpec::Parcel.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Sale.__sugar_table))
       SugarSpec::Sale.__sugar_table.indexes.each do |index|
         add = SugarORM::Differ::AddIndex.new("sugar_sales", index, concurrently: false)
         owner.exec(SugarORM::DDL.render(add))
       end
       tables = "sugar_teams, sugar_users, sugar_profiles, sugar_quotes, sugar_shelves, " \
-               "sugar_sales, sugar_deadlines"
+               "sugar_sales, sugar_deadlines, sugar_parcels"
       sequences = "sugar_teams_id_seq, sugar_users_id_seq, sugar_profiles_id_seq, " \
                   "sugar_quotes_id_seq, sugar_shelves_id_seq, sugar_sales_id_seq, " \
-                  "sugar_deadlines_id_seq"
+                  "sugar_deadlines_id_seq, sugar_parcels_id_seq"
       owner.exec("GRANT SELECT, INSERT, UPDATE, DELETE ON #{tables} TO caramel_model_spec")
       owner.exec("GRANT USAGE, SELECT ON SEQUENCE #{sequences} TO caramel_model_spec")
       yield owner, runtime
     ensure
-      owner.exec("DROP TABLE IF EXISTS sugar_deadlines, sugar_sales, sugar_shelves, " \
-                 "sugar_quotes, sugar_profiles, sugar_users, sugar_teams")
+      owner.exec("DROP TABLE IF EXISTS sugar_parcels, sugar_deadlines, sugar_sales, " \
+                 "sugar_shelves, sugar_quotes, sugar_profiles, sugar_users, sugar_teams")
       runtime.close
       owner.close
     end
@@ -985,6 +1008,49 @@ describe "SugarORM with PostgreSQL" do
         FROM sugar_deadlines WHERE id = #{deadline.id}
         SQL
       rows.should eq([{due: "2026-10-24", same: true, type: "date"}])
+    end
+  end
+
+  it "stores an enum member as its snake_case word in text, behind a check listing the words" do
+    SugarSpec.with_tables(owner_url, runtime_url) do |owner|
+      parcel = SugarSpec::Parcel.create!(status: SugarSpec::ParcelStatus::OnHold)
+      parcel.status.should eq(SugarSpec::ParcelStatus::OnHold)
+      parcel.returned_as.should be_nil
+      SugarSpec::Parcel.create!(status: :shipped)
+      dispatched = SugarSpec::Parcel::Dispatch.new(status: :pending)
+      SugarORM::Repo.insert(dispatched).errors.should eq({"status" => ["is invalid"]})
+
+      held = SugarSpec::Parcel.query.where(status: SugarSpec::ParcelStatus::OnHold)
+      held.to_a.map(&.id).should eq([parcel.id])
+      SugarSpec::Parcel.query.where(returned_as: nil).to_a.size.should eq(2)
+      returned = parcel.update!(returned_as: SugarSpec::ParcelStatus::Pending)
+      SugarSpec::Parcel.query.find!(parcel.id).returned_as.should eq(returned.returned_as)
+
+      shape = {status: String, returned_as: String?, type: String}
+      rows = SugarORM.sql(<<-SQL, as: shape)
+        SELECT status, returned_as, pg_typeof(status)::text AS type FROM sugar_parcels ORDER BY id
+        SQL
+      rows.should eq([
+        {status: "on_hold", returned_as: "waiting", type: "text"},
+        {status: "shipped", returned_as: nil, type: "text"},
+      ])
+
+      check = SugarSpec::Parcel.__sugar_table.checks.first
+      check.name.should match(/\Acheck_sugar_parcels_status_\d+\z/)
+      check.expression.should eq(%("status" IN ('pending', 'shipped', 'on_hold')))
+      SugarSpec::Parcel.__sugar_table.checks.size.should eq(2)
+      expect_raises(PQ::PQError, check.name) do
+        owner.exec("INSERT INTO sugar_parcels (status) VALUES ('OnHold')")
+      end
+      expect_raises(PQ::PQError, "check_sugar_parcels_returned_as_") do
+        owner.exec("INSERT INTO sugar_parcels (status, returned_as) VALUES ('shipped', 'pending')")
+      end
+
+      owner.exec("ALTER TABLE sugar_parcels DROP CONSTRAINT #{check.name}")
+      owner.exec("INSERT INTO sugar_parcels (status) VALUES ('lost')")
+      expect_raises(ArgumentError, %("lost" is not a word of SugarSpec::ParcelStatus in status)) do
+        SugarSpec::Parcel.query.to_a
+      end
     end
   end
 
