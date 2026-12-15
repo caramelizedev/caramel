@@ -13,7 +13,7 @@ Latte has to run the shared services of local development, watch sources, give i
 1. **Latte is a per-user supervisor of shared services.** One daemon per user runs one PostgreSQL cluster of the pinned major (19 today), CoreDNS and Caddy for every project. The daemon owns processes and databases and carries no agent protocol state: Frappé commands stay one-shot processes.
 2. **Applications run under terminal-owned `frappe dev` sessions, not under Latte.** A session stops when its terminal does.
 3. **The services outlive the daemon.** The next daemon adopts them, and adopts a process only after identifying it as its own service. It refuses when the identification is ambiguous.
-4. **Latte starts on demand, and the login item is opt-in.** The login item does not ask launchd to keep Latte alive. Frappé never starts a daemon for a state root someone set explicitly: checks and fixtures run their own.
+4. **Latte starts on demand, and the login item is opt-in.** The login item, a LaunchAgent on macOS and a systemd user unit on Linux, does not ask launchd or systemd to keep Latte alive. Frappé never starts a daemon for a state root someone set explicitly: checks and fixtures run their own.
 5. **Every service socket is a Unix socket only its owner can reach.** PostgreSQL listens on no TCP port, and no socket lives in a shared directory. The sockets live under the owner's home, with the home taken from the passwd database.
 6. **A site takes the suffix `caramel`, `test` or `localhost`.** A `.localhost` site is reachable without administrator rights.
 7. **Latte never installs trust implicitly.** Every CA Caddy can provision is declared untrusted. Trusted browser HTTPS for `.caramel` names needs the owner's one-time trust and resolver installation.
@@ -28,7 +28,7 @@ Latte has to run the shared services of local development, watch sources, give i
 
 - A shared supervisor with terminal-owned applications keeps many projects running without Docker, while each project's lifecycle stays under its developer's control.
 - Starting on demand removes a manual step without adding an agent daemon. The login item is opt-in because it changes what runs at login.
-- Rejected: `KeepAlive` on the login item. A daemon that exits because another one is already running would restart in a loop, and on-demand start already recovers from a crash.
+- Rejected: `KeepAlive` on the login item, or `Restart=` on its systemd unit. A daemon that exits because another one is already running would restart in a loop, and on-demand start already recovers from a crash.
 - A private socket keeps "no TCP" and "no Docker" without giving other local users a path to the cluster. `/tmp` is shared by every user on the machine, and under the owner's home another user cannot create the socket directory first.
 - RFC 6761 reserves `.localhost` for loopback, and browsers resolve its names without any system configuration.
 - Trust stores belong to the machine owner, so Latte adds trust only when the owner asks.
