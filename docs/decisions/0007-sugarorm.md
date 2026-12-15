@@ -23,7 +23,7 @@ An application needs pure schemas, association safety at compile time, explicit 
 11. **The facade builds a changeset and returns it.** Every facade method and query terminal also takes an explicit database handle.
 12. **An association that was not preloaded has no methods.** Its accessor returns a generated sentinel type whose name carries the remedy, and a preload changes the query's return type.
 13. **Queries are immutable and check names and types at compile time.** A value that may be nil does not compile in `where`; the literal `nil` is IS NULL. The top-level words `not`, `over`, `under`, `starting_with`, `ending_with` and `containing` are values keyword `where` takes; `not` keeps the rows with no value unless it says `unknown: :drop`. `where_condition` is a method of its own.
-14. **The Repo holds one pool and binds connections to fibers.** A nested transaction is a savepoint.
+14. **The Repo holds one pool and binds connections to fibers.** A nested transaction is a savepoint. A transaction names its isolation level and read-only mode when it opens, and a savepoint keeps its transaction's level.
 15. **Hand-written SQL is read as named tuples of a declared shape.**
 16. **PostgreSQL's conflicts raise typed errors, and retrying a transaction is opt-in and outermost.** The outermost commit's error is typed too. A retry runs with no pause. A generated Destroy answers 409 when other rows still reference its record.
 17. **Aggregates return PostgreSQL's exact text.**
@@ -32,6 +32,7 @@ An application needs pure schemas, association safety at compile time, explicit 
 20. **`rest` is a query's complement.** Its conditions become one `IS NOT TRUE`, so the rows a query matches and the rows its `rest` matches are every row; it refuses joins, a limit and an offset.
 21. **A band names a range of a numeric field once.** `band copies, scarce: 1..3, plenty: 4..` makes an enum keyword `where` takes; bands of one field may not overlap.
 22. **`Repo.insert_all` writes many insert changesets of one class in one statement per set of columns.** Each is validated as an insert is, none is written when one is invalid, and each column travels as one array through `unnest`.
+23. **An enum field stores each member as a word in text, behind a check that lists the words.** The word is the member's name in snake_case unless `words:` pins another; the check's name ends in a digest of the words, so a changed list replaces it; a `@[Flags]` enum and a default fail compilation.
 
 ## Reasons
 
@@ -53,6 +54,7 @@ An application needs pure schemas, association safety at compile time, explicit 
 - A lookup by a token must not match the rows whose token is NULL when the value happens to be nil.
 - `where_condition` is its own method because another `where` overload turns "no parameter named" into "no overload matches".
 - A conflict is a condition an application answers, with a 409 or a retry. A raw driver error makes every caller match SQLSTATE strings.
+- PostgreSQL takes `SET TRANSACTION ISOLATION LEVEL` only before a transaction's first query and never in a savepoint, so the level is an argument of the call that opens the transaction, where a later edit cannot slip a read in front of it. Rejected: running a savepoint at the transaction's level silently when the caller asked for another.
 - Rejected: retrying by default, which repeats work the author never marked as safe. A retry is outermost because PostgreSQL rolled the whole transaction back.
 - Rejected: sleeping between retries. A fixed pause is a guess.
 - Rejected: typed sums. The type of a PostgreSQL sum depends on the column's, and only the caller knows which value to build.
@@ -60,6 +62,7 @@ An application needs pure schemas, association safety at compile time, explicit 
 - The words are top-level methods, as `puts` is, so a query reads the same in an action, a spec or a script; a class's own method of the same name wins inside that class.
 - `not` keeps the rows with no value by default, as `IS DISTINCT FROM` does; SQL's `<>` drops them without saying so.
 - Rejected: operator hashes (`{not: …}`), which accept their keys in any order, and block predicates (`where { copies > 3 }`), where Crystal cannot refuse `&&` or `||` between two conditions, so half of one is dropped silently.
+- A word survives reordering the members, where a number does not, reads plainly in SQL and keeps the form of SweetTalk's closed sets ([ADR 0040](sweettalk/0040-values.md)): words written once, stored as text and checked by PostgreSQL. A pinned word lets a member be renamed without rewriting its rows. Rejected: a PostgreSQL enum type, which needs its own migrations and cannot drop a value; the member's Crystal spelling, which would tie stored rows to every rename; a check in Crystal alone, which leaves raw SQL unchecked. The derived check's name carries the words because an expression check is compared by name only. Removing a member rows still hold stops the migration at the check's validation: the differ reads the catalog, not the rows, and the new check already refuses that member in new rows.
 - Rejected: keeping `where_null` and `where_in`; `where(field: nil)` and `where(<belongs_to>: parent)` say the same in the one `where`.
 - `IS NOT TRUE` keeps the rows where a condition is NULL; `NOT` would leave them out of both halves.
 - A range named once cannot drift between the queries that use it; an overlap would put one value in two bands.

@@ -1,6 +1,13 @@
 require "spec"
 require "file_utils"
 
+# Where scripts/shards finds the official archive's Shards.
+private SHARDS_BINARY = {% if flag?(:darwin) %}
+                          "data/installs/github-crystal-lang-crystal/1.22.3/embedded/bin/shards"
+                        {% else %}
+                          "data/installs/http-crystal/1.22.3-1/bin/shards"
+                        {% end %}
+
 private class ShardHookFixture
   getter base : String
   getter toolchain : String
@@ -22,8 +29,7 @@ private class ShardHookFixture
     executable(File.join(scripts, "check"), "echo shadowed-check")
     executable(File.join(@provided, "check"), "echo provided-check")
     executable(File.join(@toolchain, "bin/crystal"), "echo stale-managed-compiler; exit 1")
-    shards = File.join(@toolchain,
-      "data/installs/github-crystal-lang-crystal/1.22.3/embedded/bin/shards")
+    shards = File.join(@toolchain, SHARDS_BINARY)
     executable(shards, <<-'SH')
       hooks=${PATH%%:*}
       printf '%s\n' "$hooks" > "$CARAMEL_SHARD_HOOK_REPORT"
