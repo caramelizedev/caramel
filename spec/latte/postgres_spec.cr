@@ -25,9 +25,11 @@ private def private_sleep_at(path : String) : String
   Dir.mkdir_p(File.dirname(path), mode: 0o700)
   File.copy("/bin/sleep", path)
   File.chmod(path, 0o700)
-  signed = Process.run("/usr/bin/codesign", ["--force", "--sign", "-", path],
-    output: Process::Redirect::Close, error: Process::Redirect::Close)
-  raise "could not sign #{path}" unless signed.success?
+  {% if flag?(:darwin) %}
+    signed = Process.run("/usr/bin/codesign", ["--force", "--sign", "-", path],
+      output: Process::Redirect::Close, error: Process::Redirect::Close)
+    raise "could not sign #{path}" unless signed.success?
+  {% end %}
   # The temporary directory is under /var, a symlink; adoption compares the
   # resolved command line.
   File.realpath(path)

@@ -29,6 +29,7 @@ require "./toolkit"
 require "./corretto_runner"
 require "../caramel/database"
 require "../latte/postgres"
+require "../latte/host"
 
 module Caramel::Frappe
   class CLI
@@ -220,8 +221,7 @@ module Caramel::Frappe
       when "open"
         project = Project.load
         verify_origin(project)
-        result = Process.run("/usr/bin/open", [open_url(project)])
-        raise Error.new("Could not open the project URL") unless result.success?
+        raise Error.new("Could not open the project URL") unless Latte::Host.open(open_url(project))
       when "lsp"
         directory = File.realpath(Dir.current)
         # Outside the framework checkout, the project must match this installation.
@@ -768,7 +768,7 @@ module Caramel::Frappe
       end
       states = JSON.parse(result.stdout).as_h.transform_values(&.as_s)
       return if states.values.all?("current")
-      bundle = "/private/tmp/caramel-integration-bundle"
+      bundle = File.join(Latte::Host::SHARED_TMP, "caramel-integration-bundle")
       prepare = "cd #{Process.quote(root)} && rm -rf #{bundle} && " \
                 "scripts/install-local-integration prepare #{bundle}"
       if states.values.all?("absent")

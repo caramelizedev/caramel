@@ -2,6 +2,7 @@ require "file_utils"
 require "yaml"
 require "./error"
 require "../latte/process"
+require "../latte/host"
 
 module Caramel::Frappe
   # The shards a release publishes for applications to install. Shards copies a
@@ -312,7 +313,7 @@ module Caramel::Frappe
     def self.assembled(repository : String,
                        commit : String? = nil,
                        & : Hash(String, Shard) -> T) : T forall T
-      directory = File.tempname("caramel-published-", dir: "/private/tmp")
+      directory = File.tempname("caramel-published-", dir: Latte::Host::SHARED_TMP)
       Dir.mkdir(directory, 0o700)
       begin
         yield assemble(repository, directory, commit)

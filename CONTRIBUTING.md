@@ -4,8 +4,8 @@ Caramel's decisions are recorded in [docs/decisions](docs/decisions). Read the o
 
 ## Build and check
 
-On Apple Silicon with Apple's Command Line Tools (including `cc` and `ar` for
-Corretto's Lexbor parser):
+On Apple Silicon with Apple's Command Line Tools, or on x86_64 or aarch64 Linux
+with `cc`, `ar`, `curl` and `sha256sum` (`cc` and `ar` build Corretto's Lexbor parser):
 
 ```sh
 scripts/install-toolchain

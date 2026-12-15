@@ -13,6 +13,16 @@ require "../caramel/response"
   lib LibC
     fun getpeereid(fd : Int, uid : UidT*, gid : GidT*) : Int
   end
+{% elsif flag?(:linux) %}
+  lib LibC
+    SO_PEERCRED = 17
+
+    struct Ucred
+      pid : PidT
+      uid : UidT
+      gid : GidT
+    end
+  end
 {% end %}
 
 module Caramel::Latte
@@ -77,20 +87,34 @@ module Caramel::Latte
 
     def accept? : UNIXSocket?
       while socket = super
-        {% if flag?(:darwin) %}
-          uid = 0_u32
-          gid = 0_u32
-          if LibC.getpeereid(socket.fd, pointerof(uid), pointerof(gid)) != 0 || uid != LibC.getuid
-            socket.close
-            next
-          end
-        {% end %}
+        unless owner_peer?(socket)
+          socket.close
+          next
+        end
         socket.read_timeout = @idle_timeout
         socket.write_timeout = @idle_timeout
         expire(socket)
         return socket
       end
       nil
+    end
+
+    # Whether the peer runs as this user. The socket's mode already keeps
+    # other users out; the kernel's record of the peer checks it again.
+    private def owner_peer?(socket : UNIXSocket) : Bool
+      {% if flag?(:darwin) %}
+        uid = 0_u32
+        gid = 0_u32
+        LibC.getpeereid(socket.fd, pointerof(uid), pointerof(gid)) == 0 && uid == LibC.getuid
+      {% elsif flag?(:linux) %}
+        credentials = LibC::Ucred.new
+        size = LibC::SocklenT.new(sizeof(LibC::Ucred))
+        result = LibC.getsockopt(socket.fd, LibC::SOL_SOCKET, LibC::SO_PEERCRED,
+          pointerof(credentials), pointerof(size))
+        result == 0 && credentials.uid == LibC.getuid
+      {% else %}
+        true
+      {% end %}
     end
 
     private def expire(socket : UNIXSocket)
