@@ -85,6 +85,10 @@ cases = {
     "compile_where_parent_wrong_schema.cr:3:",
     "owner: Team::QueryOf(NamedTuple())",
   ],
+  "compile_where_child_wrong_schema" => [
+    "compile_where_child_wrong_schema.cr:3:",
+    "users: Profile::QueryOf(NamedTuple())",
+  ],
   "compile_unknown_order" => [
     "compile_unknown_order.cr:3:44",
     "expected argument #1 to 'Team::QueryOf(NamedTuple())#order_by' " \

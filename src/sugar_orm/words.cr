@@ -61,6 +61,18 @@ module SugarORM
       condition.copy_with(nullable: nullable && parent.unknown.keep?).negate
     end
 
+    # The condition for a has_many or has_one association's keyword: the rows of *owner* that
+    # have a child its query matches, or, under `not`, none. *key* is the child's foreign key.
+    def self.children(key : String, owner : O.class,
+                      query : ::SugarORM::Subquery(U)) : ::SugarORM::Condition forall O, U
+      query.__sugar_exists_condition(key, owner.__sugar_quoted_table, owner.__sugar_primary_key)
+    end
+
+    def self.children(key : String, owner : O.class,
+                      query : ::SugarORM::Not(::SugarORM::Subquery(U))) : Condition forall O, U
+      children(key, owner, query.value).negate
+    end
+
     # An Int32 literal inside a word is an Int32, which no Int64 or Float64 column accepts:
     # widen it to the column's type.
     def self.widen(value : ::SugarORM::Not(Int32), to : Int64.class) : ::SugarORM::Not(Int64)

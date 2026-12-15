@@ -94,6 +94,8 @@ module SugarORM
   # A query some other query can restrict its rows by: `T` is the schema whose keys it yields.
   abstract struct Subquery(T)
     abstract def __sugar_in_condition(column : String) : ::SugarORM::Condition
+    abstract def __sugar_exists_condition(key : String, owner : String,
+                                          owner_key : String) : ::SugarORM::Condition
   end
 
   # ` AND "<tenant column>" = $n`, with the tenant appended to *args*, when
@@ -455,6 +457,23 @@ module SugarORM
         write_source(io, order: true, numbered: false)
         io << ")"
       end
+      ::SugarORM::Condition.new(sql, predicates.flat_map(&.values))
+    end
+
+    # The condition keyword `where` adds for a has_many or has_one child query; public for that
+    # call only. Its table takes the alias `sugar_child`, so *owner*, the outer table, names
+    # the outer row even when the child is of the same schema. The child's own conditions and
+    # tenant go inside the EXISTS.
+    def __sugar_exists_condition(key : String, owner : String,
+                                 owner_key : String) : ::SugarORM::Condition
+      refuse_lock("a child query in where")
+      unless @clauses.joins.empty? && @clauses.limit.nil? && @clauses.offset.nil?
+        raise ArgumentError.new("where takes a child query without joins, limit or offset")
+      end
+      predicates = conditions
+      link = %("sugar_child"."#{key}" = #{owner}."#{owner_key}")
+      filters = ([link] + predicates.map(&.sql)).join(" AND ")
+      sql = "EXISTS (SELECT 1 FROM #{T.__sugar_quoted_table} AS \"sugar_child\" WHERE #{filters})"
       ::SugarORM::Condition.new(sql, predicates.flat_map(&.values))
     end
 
