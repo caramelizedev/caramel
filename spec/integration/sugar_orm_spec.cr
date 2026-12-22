@@ -1402,7 +1402,36 @@ describe "SugarORM with PostgreSQL" do
     end
   end
 
-  it "refuses update_all with no field, a lock, a limit or a join, and raises a constraint" do
+  it "sets codec, enum and date fields in update_all, and a nullable one to nil" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      held = SugarSpec::ParcelStatus::OnHold
+      parcel = SugarSpec::Parcel.create!(status: :pending, returned_as: :shipped)
+      SugarSpec::Parcel.query.update_all(status: held, returned_as: nil).should eq(1)
+      stored = SugarSpec::Parcel.query.find!(parcel.id)
+      {stored.status, stored.returned_as}.should eq({held, nil})
+      SugarSpec::Parcel.query.update_all(returned_as: :pending).should eq(1)
+      words = SugarORM.sql("SELECT status, returned_as FROM sugar_parcels",
+        as: {status: String, returned_as: String})
+      words.first.should eq({status: "on_hold", returned_as: "waiting"})
+
+      deadline = SugarSpec::Deadline.create!(due_on: SugarORM::Date.new(2026, 12, 1),
+        done_on: SugarORM::Date.new(2026, 12, 2))
+      later = SugarORM::Date.new(2027, 1, 15)
+      SugarSpec::Deadline.query.update_all(due_on: later, done_on: nil).should eq(1)
+      moved = SugarSpec::Deadline.query.find!(deadline.id)
+      {moved.due_on, moved.done_on}.should eq({later, nil})
+
+      snapshot = SugarSpec::Snapshot.new("first", [] of Hash(String, String))
+      quote = SugarSpec::Quote.create!(rate: SugarSpec::Rate.new("1.5000000000"),
+        fee: SugarSpec::Rate.new("0.2500000000"), snapshot: snapshot)
+      rate = SugarSpec::Rate.new("2.7500000000")
+      SugarSpec::Quote.query.update_all(rate: rate, fee: nil).should eq(1)
+      repriced = SugarSpec::Quote.query.find!(quote.id)
+      {repriced.rate, repriced.fee}.should eq({rate, nil})
+    end
+  end
+
+  it "refuses update_all with no field, a lock, a limit, an offset, an order or a join" do
     SugarSpec.with_tables(owner_url, runtime_url) do
       SugarSpec::Team.create!(name: "Acme")
       SugarSpec::Team.create!(name: "Brew")
@@ -1414,7 +1443,13 @@ describe "SugarORM with PostgreSQL" do
         teams.lock.update_all(seats: 1)
       end
       expect_raises(ArgumentError, "update_all updates every matching row; remove limit") do
-        teams.order_by(:id).limit(1).update_all(seats: 1)
+        teams.limit(1).update_all(seats: 1)
+      end
+      expect_raises(ArgumentError, "update_all updates every matching row; remove limit") do
+        teams.offset(1).update_all(seats: 1)
+      end
+      expect_raises(ArgumentError, "update_all updates rows in no order; remove order_by") do
+        teams.order_by(:name).update_all(seats: 1)
       end
       expect_raises(ArgumentError, "update_all updates one table") do
         SugarSpec::User.query.joins(:team).update_all(email: "x@caramel.dev")

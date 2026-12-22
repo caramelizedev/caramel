@@ -122,8 +122,9 @@ module SugarORM
 
   # Numbers the `?` of each fragment `$1`, `$2`, … in the order the fragments are written.
   class PlaceholderCounter
-    def initialize
-      @count = 0
+    # *taken* placeholders already stand before the first fragment.
+    def initialize(taken : Int32 = 0)
+      @count = taken
     end
 
     def number(sql : String) : String
@@ -538,14 +539,17 @@ module SugarORM
       unless @clauses.limit.nil? && @clauses.offset.nil?
         raise ArgumentError.new("update_all updates every matching row; remove limit and offset")
       end
-      args = binds
+      unless @clauses.orders.empty?
+        raise ArgumentError.new("update_all updates rows in no order; remove order_by")
+      end
+      # The SET values take the first placeholders, and the filters' binds follow them.
+      args = changes.values
+      assignments = changes.keys.map_with_index { |column, index| %("#{column}" = $#{index + 1}) }
+      numbers = ::SugarORM::PlaceholderCounter.new(args.size)
       filters = String.build do |io|
-        write_filters(io, order: false, numbered: true, numbers: ::SugarORM::PlaceholderCounter.new)
+        write_filters(io, order: false, numbered: true, numbers: numbers)
       end
-      assignments = changes.map do |column, value|
-        args << value
-        %("#{column}" = $#{args.size})
-      end
+      args.concat(binds)
       if version = T.__sugar_version_column
         assignments << %("#{version}" = "#{version}" + 1)
       end

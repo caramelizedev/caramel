@@ -54,6 +54,11 @@ cases = {
     "no overload matches 'Team::QueryOf(NamedTuple())#update_all', seats: String",
     "seats : ::Int32 | ::SugarORM::Unset",
   ],
+  "compile_update_all_enum_wrong_type" => [
+    "compile_update_all_enum_wrong_type.cr:17:12",
+    "no overload matches 'Page::QueryOf(NamedTuple())#update_all', stage: String",
+    "stage : ::Page::SugarTypeStage | ::SugarORM::Unset",
+  ],
   "compile_update_all_nil" => [
     "compile_update_all_nil.cr:3:",
     "no overload matches 'Team::QueryOf(NamedTuple())#update_all', name: Nil",
