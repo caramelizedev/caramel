@@ -52,6 +52,33 @@ describe "A tenanted schema" do
     Tenancy.without { Book.query.to_a.map(&.title) }.should eq(["Globex Guide"])
   end
 
+  it "keeps parents by their children within the bound tenant" do
+    acme, globex = two_tenants
+    shared = TenancySpec::Shelf.create!(name: "Shared")
+    foreign = TenancySpec::Shelf.create!(name: "Foreign")
+    TenancySpec.book(acme, TenancySpec.author(acme), "Acme Shelved", shelf: shared)
+    TenancySpec.book(globex, TenancySpec.author(globex), "Globex Shelved", shelf: foreign)
+    Tenancy.with(acme) do
+      shelves = TenancySpec::Shelf.query.order_by(:name)
+      shelves.where(books: Book.query).to_a.map(&.name).should eq(["Shared"])
+      shelves.where(books: Book.query.where(title: "Globex Shelved")).to_a.should be_empty
+      shelves.where(books: not(Book.query)).to_a.map(&.name).should eq(["Foreign"])
+    end
+  end
+
+  it "keeps tenanted parents by tenanted children, both in the bound tenant" do
+    acme, _ = two_tenants
+    TenancySpec.author(acme, "Idle")
+    Tenancy.with(acme) do
+      authors = Author.query.order_by(:name)
+      authors.where(books: Book.query).to_a.map(&.name).should eq(["Ann"])
+      authors.where(books: not(Book.query)).to_a.map(&.name).should eq(["Idle"])
+      authors.where(books: Book.query.where(title: "Globex Guide")).to_a.should be_empty
+      sql = authors.where(books: Book.query).to_sql
+      sql.should contain(%(FROM "books" WHERE "books"."author_id" = "authors"."id"))
+    end
+  end
+
   it "keeps the scope outside an or" do
     acme, _ = two_tenants
     titles = Tenancy.with(acme) do
