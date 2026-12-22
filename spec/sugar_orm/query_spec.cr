@@ -170,6 +170,18 @@ describe SugarORM::Query do
     end
   end
 
+  it "refuses a preload query that limits, joins or locks" do
+    teams = SugarUnit::Team.query
+    members = SugarUnit::Member.query
+    message = "preload takes a query without joins, limit or offset"
+    expect_raises(ArgumentError, message) { teams.preload(:members, members.limit(3)) }
+    expect_raises(ArgumentError, message) { teams.preload(:members, members.offset(3)) }
+    expect_raises(ArgumentError, message) { teams.preload(:members, members.joins(:team)) }
+    expect_raises(ArgumentError, "a preload's query does not lock rows") do
+      teams.preload(:members, members.lock)
+    end
+  end
+
   it "refuses to count, test or delete through a lock" do
     locked = SugarUnit::Team.query.lock
     expect_raises(ArgumentError, "count does not lock rows; remove .lock from this query") do

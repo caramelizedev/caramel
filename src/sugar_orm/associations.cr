@@ -142,13 +142,14 @@ module SugarORM
     end
 
     # `"<foreign key>" = ANY($1)`, then *scope*'s conditions and the tenant's, each appending
-    # its values to *args*.
+    # its values to *args*. Each condition is parenthesized, so an OR in a hand-written one
+    # stays inside it.
     private def self.filters(target : T.class, foreign_key : String, scope : PreloadScope,
                              args : Array(Value)) : String forall T
       numbers = PlaceholderCounter.new(args.size)
       parts = [%("#{foreign_key}" = ANY($1))]
       scope.conditions.each do |condition|
-        parts << numbers.number(condition.sql)
+        parts << "(#{numbers.number(condition.sql)})"
         args.concat(condition.values)
       end
       parts.join(" AND ") + SugarORM.tenant_filter(T, args)

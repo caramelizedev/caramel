@@ -43,6 +43,10 @@ cases = {
     "compile_preload_query_wrong_schema.cr:3:",
     "preload(association : PreloadUsers, query : ::SugarORM::Query(User, NamedTuple()))",
   ],
+  "compile_preload_query_preloaded" => [
+    "compile_preload_query_preloaded.cr:3:",
+    "preload(association : PreloadUsers, query : ::SugarORM::Query(User, NamedTuple()))",
+  ],
   "compile_unknown_where_field" => [
     "compile_unknown_where_field.cr:3:",
     "no parameter named 'title'",

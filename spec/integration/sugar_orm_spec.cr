@@ -656,18 +656,10 @@ describe "SugarORM with PostgreSQL" do
       everyone = teams.preload(:users, SugarSpec::User.query.order_by(:email, :desc))
       everyone.find!(acme.id).users.map(&.email)
         .should eq(["cy@acme.dev", "bob@acme.dev", "ann@acme.dev"])
-    end
-  end
-
-  it "refuses a preload query that limits, joins or locks" do
-    teams = SugarSpec::Team.query
-    users = SugarSpec::User.query
-    message = "preload takes a query without joins, limit or offset"
-    expect_raises(ArgumentError, message) { teams.preload(:users, users.limit(3)) }
-    expect_raises(ArgumentError, message) { teams.preload(:users, users.offset(3)) }
-    expect_raises(ArgumentError, message) { teams.preload(:users, users.joins(:team)) }
-    expect_raises(ArgumentError, "a preload's query does not lock rows") do
-      teams.preload(:users, users.lock)
+      older = SugarSpec::Profile.query.where(bio: "Acme-old").order_by(:id, :desc)
+      teams.preload(:profile, older).to_a.map(&.profile.try(&.bio)).should eq(["Acme-old", nil])
+      none = SugarSpec::Profile.query.where(bio: "Acme-lost")
+      teams.preload(:profile, none).to_a.map(&.profile).should eq([nil, nil])
     end
   end
 
