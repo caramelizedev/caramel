@@ -87,37 +87,26 @@ module SugarORM
   class ForeignKeyViolation < Error
     getter table : String?
     getter constraint : String?
-    getter columns : Array(String)
 
     def initialize(message : String?,
                    @table : String?,
                    @constraint : String?,
-                   @columns : Array(String) = [] of String,
                    cause : Exception? = nil)
       super(message, cause)
     end
 
     def self.from(error : PQ::PQError) : self
-      detail = error.field_message(:detail) || ""
-      columns = detail.match(/\AKey \(([^)]*)\)=/).try(&.[1].split(", ")) || [] of String
       table = error.field_message(:table_name)
       constraint = error.field_message(:constraint_name)
-      new(error.message, table, constraint, columns, error)
+      new(error.message, table, constraint, error)
     end
 
-    # True when a row of `table` names, in *column*, a row that does not exist: the
-    # violated key is SugarORM's `fk_<table>_<column>`, PostgreSQL's default name for it, or
-    # the one key of that column. A tenant's key also holds the tenant column.
+    # True when the violated key is the one `belongs_to` declares for *column* of *table*,
+    # named as `Catalog.foreign_key_name` names it, or PostgreSQL's default name for a key
+    # that hand-written SQL added.
     def on?(table : String, column : String) : Bool
-      return false unless @table.nil? || @table == table
-      names = {"fk_#{table}_#{column}", "#{table}_#{column}_fkey"}.map { |name| truncated(name) }
-      return true if @constraint.in?(names)
-      @columns == [column]
-    end
-
-    # PostgreSQL keeps the first 63 bytes of a name.
-    private def truncated(name : String) : String
-      name.bytesize <= 63 ? name : name.byte_slice(0, 63)
+      @table == table &&
+        @constraint.in?(Catalog.foreign_key_name(table, column), "#{table}_#{column}_fkey")
     end
   end
 

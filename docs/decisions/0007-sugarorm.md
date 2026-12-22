@@ -16,10 +16,10 @@ An application needs pure schemas, association safety at compile time, explicit 
 4. **Every type outside the built-in set is stored through a codec, as text.** A codec opts into range queries with the constant `ORDERABLE`. The decimal codec sits behind a require of its own, and refuses a value PostgreSQL would round.
 5. **A calendar day is a `SugarORM::Date` in a `date` column.** It has no time of day and no zone.
 6. **A text column declared as a date is retyped behind a check; every other type change halts.**
-7. **Indexes and constraints are declared in the schema and named by SugarORM.** An expression check is compared by its name only.
+7. **Indexes and constraints are declared in the schema and named by SugarORM.** An expression check is compared by its name only. An index or foreign-key name over 63 bytes is cut and ends in a hash of the whole name, at compile time and at run time alike.
 8. **A version field refuses a stale update.**
 9. **A record's JSON holds only the columns its schema lists.** A schema that lists none fails compilation where a record would be written as JSON.
-10. **A changeset is a class, and the only mutable boundary.** Its params are checked against the schema at compile time, and it carries the errors and the outcome of a write. An upsert is declared on it.
+10. **A changeset is a class, and the only mutable boundary.** Its params are checked against the schema at compile time, and it carries the errors and the outcome of a write. An upsert is declared on it. A save that writes a `belongs_to` param turns a violation of that key into `does not exist` on the param; `foreign_key_constraint` rewords it, for a `belongs_to` param only.
 11. **The facade builds a changeset and returns it.** Every facade method and query terminal also takes an explicit database handle.
 12. **An association that was not preloaded has no methods.** Its accessor returns a generated sentinel type whose name carries the remedy, and a preload changes the query's return type.
 13. **Queries are immutable and check names and types at compile time.** A value that may be nil does not compile in `where`; the literal `nil` is IS NULL. The top-level words `not`, `over`, `under`, `starting_with`, `ending_with` and `containing` are values keyword `where` takes; `not` keeps the rows with no value unless it says `unknown: :drop`. `where_condition` is a method of its own.
@@ -38,6 +38,7 @@ An application needs pure schemas, association safety at compile time, explicit 
 
 - Generated overloads, enums and sentinel types put every contract in the type system, so misuse fails at compile time, at the caller's line, with the remedy in the type's name. Crystal's `{% raise %}` and `method_missing` report at the outermost top-level expression instead.
 - Changesets as classes keep the `def validate(cs)` cadence and leave schemas pure values.
+- A `belongs_to` param maps its key's violation unasked, as a changeset already enforces NOT NULL and the kept key: the schema states the reference, and a missing or other tenant's row is the user's mistake, not the server's. Only a save that writes the key maps it, so other saves take no savepoint. The violation is matched by the key's exact name, which the schema and the changeset build alike. Rejected: opting in per key in `validate(cs)`, which left every custom changeset answering 500 where the default one answered with a field error; and matching by the key's columns, which a composite tenanted key does not name alone.
 - Explicit handles and fiber binding let tests and jobs share one transaction without global state leaking between fibers.
 - An id held before the insert lets one step name a record in events, jobs, URLs and child rows without a round trip. Sequential ids also tell anyone who sees one how many records exist.
 - UUIDv7 leads with time, so new keys land at the right of a B-tree index and order by creation.

@@ -217,12 +217,20 @@ describe "A foreign key between tenanted schemas" do
     end
   end
 
-  it "raises for another tenant's row when the changeset maps no foreign key" do
+  it "maps another tenant's row in an upsert changeset too, but raises from insert_all" do
     acme, globex = two_tenants
     stranger = TenancySpec.author(globex, "Stranger")
+    SugarORM::Repo.transaction do
+      upserted = Tenancy.with(acme) { upsert_book("333", "Cross", stranger) }
+      upserted.errors["author_id"].should eq(["does not exist"])
+    end
     expect_raises(SugarORM::ForeignKeyViolation, "fk_books_author_id") do
       SugarORM::Repo.transaction do
-        Tenancy.with(acme) { upsert_book("333", "Cross", stranger) }
+        Tenancy.with(acme) do
+          SugarORM::Repo.insert_all([
+            TenancySpec::BookUpsert.new(isbn: "333", title: "Cross", author_id: stranger.id),
+          ])
+        end
       end
     end
   end

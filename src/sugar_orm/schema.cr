@@ -743,12 +743,11 @@ module SugarORM
           {% unique_targets << {key: index[:columns].join("_and_"), columns: indexed} %}
         {% end %}
       {% end %}
-      # A name over PostgreSQL's 63 bytes becomes `index_<table>_on_<cut>_<fnv8>`, the
-      # FNV-1a 32-bit hash of the whole name after the column list cut to fit, as
-      # `Catalog.index_name` builds it at run time.
-      {% fitted = [] of Nil %}
-      {% for index in indexes %}
-        {% name = index[:name] %}
+      # An index or key name over PostgreSQL's 63 bytes is cut to 54 and ends in
+      # `_<fnv8>`, the FNV-1a 32-bit hash of the whole name, as `Catalog.index_name` and
+      # `Catalog.foreign_key_name` build it at run time.
+      {% for entry in indexes + foreign_keys %}
+        {% name = entry[:name] %}
         {% if name.size > 63 %}
           {% hash = 2166136261 %}
           {% for char in name.chars %}
@@ -756,12 +755,9 @@ module SugarORM
           {% end %}
           {% digits = "0123456789abcdef".chars %}
           {% hex = [28, 24, 20, 16, 12, 8, 4, 0].map { |shift| digits[(hash >> shift) & 15] } %}
-          {% name = "#{name[0...54].id}_#{hex.join("").id}" %}
+          {% entry[:name] = "#{name[0...54].id}_#{hex.join("").id}" %}
         {% end %}
-        {% fitted << {name: name, columns: index[:columns], unique: index[:unique],
-                      tenant: index[:tenant]} %}
       {% end %}
-      {% indexes = fitted %}
       {% if json_line %}
         {% node = json_line[:node] %}
         {% node_at = "\n  --> #{node.filename.id}:" +
@@ -1659,11 +1655,6 @@ module SugarORM
           {% for check in checks %}
             {% if check[:column] %}
               cs.check_constraint(:{{ check[:column].id }})
-            {% end %}
-          {% end %}
-          {% for key in foreign_keys %}
-            {% unless key[:tenant] %}
-              cs.foreign_key_constraint(:{{ key[:column].id }})
             {% end %}
           {% end %}
         end

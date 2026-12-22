@@ -46,6 +46,15 @@ module SugarSpec
     end
   end
 
+  # A category may sit under another; its key to itself is SugarORM's, `fk_<table>_parent_id`.
+  struct Category < SugarORM::Schema
+    schema "sugar_categories" do
+      field id : Int64, primary: true
+      field name : String
+      belongs_to parent : Category?
+    end
+  end
+
   record Rate, text : String
 
   module RateCodec
@@ -169,6 +178,15 @@ module SugarSpec
     end
   end
 
+  class User::Invite < SugarORM::Changeset(User)
+    param email : String
+    param team_id : Int64
+
+    def validate(cs)
+      cs.foreign_key_constraint(:team_id, "names no team")
+    end
+  end
+
   class Parcel::Dispatch < SugarORM::Changeset(Parcel)
     param status : ParcelStatus
 
@@ -229,21 +247,23 @@ module SugarSpec
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Shelf.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Parcel.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Sale.__sugar_table))
+      owner.exec(SugarORM::DDL.create_table(SugarSpec::Category.__sugar_table))
       SugarSpec::Sale.__sugar_table.indexes.each do |index|
         add = SugarORM::Differ::AddIndex.new("sugar_sales", index, concurrently: false)
         owner.exec(SugarORM::DDL.render(add))
       end
       tables = "sugar_teams, sugar_users, sugar_profiles, sugar_quotes, sugar_shelves, " \
-               "sugar_sales, sugar_deadlines, sugar_parcels"
+               "sugar_sales, sugar_deadlines, sugar_parcels, sugar_categories"
       sequences = "sugar_teams_id_seq, sugar_users_id_seq, sugar_profiles_id_seq, " \
                   "sugar_quotes_id_seq, sugar_shelves_id_seq, sugar_sales_id_seq, " \
-                  "sugar_deadlines_id_seq, sugar_parcels_id_seq"
+                  "sugar_deadlines_id_seq, sugar_parcels_id_seq, sugar_categories_id_seq"
       owner.exec("GRANT SELECT, INSERT, UPDATE, DELETE ON #{tables} TO caramel_model_spec")
       owner.exec("GRANT USAGE, SELECT ON SEQUENCE #{sequences} TO caramel_model_spec")
       yield owner, runtime
     ensure
-      owner.exec("DROP TABLE IF EXISTS sugar_parcels, sugar_deadlines, sugar_sales, " \
-                 "sugar_shelves, sugar_quotes, sugar_profiles, sugar_users, sugar_teams")
+      owner.exec("DROP TABLE IF EXISTS sugar_categories, sugar_parcels, sugar_deadlines, " \
+                 "sugar_sales, sugar_shelves, sugar_quotes, sugar_profiles, sugar_users, " \
+                 "sugar_teams")
       runtime.close
       owner.close
     end
@@ -480,15 +500,69 @@ describe "SugarORM with PostgreSQL" do
     end
   end
 
-  it "raises ForeignKeyViolation when the changeset maps no foreign key" do
+  it "maps a missing row for a belongs_to param of any changeset, in its own words if given" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      team = SugarSpec::Team.create!(name: "Acme")
+      missing = team.id + 1000
+      created = SugarSpec::User.create(email: "ann@acme.dev", team_id: missing)
+      created.class.should eq(SugarSpec::User::CreateChangeset)
+      created.errors.should eq({"team_id" => ["does not exist"]})
+      invited = SugarORM::Repo.insert(SugarSpec::User::Invite.new(email: "bo@acme.dev",
+        team_id: missing))
+      invited.errors.should eq({"team_id" => ["names no team"]})
+      SugarSpec::User.query.count.should eq(0)
+    end
+  end
+
+  it "writes under a savepoint only when the save sets a belongs_to key" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      team = SugarSpec::Team.create!(name: "Acme")
+      other = SugarSpec::Team.create!(name: "Brew")
+      profile = SugarSpec::Profile.create!(bio: "Roasters", team_id: team.id)
+      # A row written under a savepoint carries the savepoint's transaction id, not the
+      # transaction's.
+      direct = -> do
+        sql = "SELECT xmin = pg_current_xact_id()::xid AS direct FROM sugar_profiles"
+        SugarORM.sql(sql, as: {direct: Bool}).first[:direct]
+      end
+      renamed = SugarORM::Repo.transaction do
+        changeset = SugarSpec::Profile::DefaultChangeset.new(profile, bio: "Brewers")
+        SugarORM::Repo.update(changeset).saved?.should be_true
+        direct.call.should be_true
+        changeset.record
+      end
+      SugarORM::Repo.transaction do
+        moved = SugarSpec::Profile::DefaultChangeset.new(renamed.not_nil!, team_id: other.id)
+        SugarORM::Repo.update(moved).saved?.should be_true
+        direct.call.should be_false
+      end
+      SugarSpec::Profile.query.find!(profile.id).team_id.should eq(other.id)
+    end
+  end
+
+  it "maps a missing parent of a key to its own table, and still raises deleting a parent" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      root = SugarSpec::Category.create!(name: "Tea")
+      SugarSpec::Category.create!(name: "Green", parent_id: root.id)
+      orphan = SugarSpec::Category.create(name: "Lost", parent_id: root.id + 1000)
+      orphan.errors.should eq({"parent_id" => ["does not exist"]})
+      error = expect_raises(SugarORM::ForeignKeyViolation) { root.delete }
+      error.constraint.should eq("fk_sugar_categories_parent_id")
+      SugarSpec::Category.query.count.should eq(2)
+    end
+  end
+
+  it "raises ForeignKeyViolation from insert_all, which runs no changeset's mapping" do
     SugarSpec.with_tables(owner_url, runtime_url) do
       team = SugarSpec::Team.create!(name: "Acme")
       error = expect_raises(SugarORM::ForeignKeyViolation) do
-        SugarSpec::User.create(email: "ann@acme.dev", team_id: team.id + 1000)
+        SugarORM::Repo.insert_all([
+          SugarSpec::User::CreateChangeset.new(email: "ann@acme.dev", team_id: team.id),
+          SugarSpec::User::CreateChangeset.new(email: "bo@acme.dev", team_id: team.id + 1000),
+        ])
       end
-      error.columns.should eq(["team_id"])
       error.on?("sugar_users", "team_id").should be_true
-      error.on?("sugar_users", "email").should be_false
+      SugarSpec::User.query.count.should eq(0)
     end
   end
 
