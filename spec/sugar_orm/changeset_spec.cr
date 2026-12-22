@@ -148,3 +148,38 @@ describe SugarORM::Changeset do
     Update.new(SugarUnit.team, seats: 3).id.should eq(7_i64)
   end
 end
+
+describe "A changeset's belongs_to params" do
+  it "are named in BelongsToParam, which only a changeset with one declares" do
+    names = SugarUnit::Loan::DefaultChangeset::BelongsToParam.names
+    names.should eq(["TeamId", "MemberId", "CharterId"])
+    SugarUnit::Badge::Grant::BelongsToParam.names.should eq(["TeamId"])
+    grant = SugarUnit::Badge::Grant.new(id: UUID.v4, label: "Gold", team_id: 1_i64)
+    grant.responds_to?(:foreign_key_constraint).should be_true
+    Update.new(SugarUnit.team, seats: 3).responds_to?(:foreign_key_constraint).should be_false
+  end
+end
+
+describe SugarORM::ForeignKeyViolation do
+  it "is on a column's key when its table and SugarORM's or PostgreSQL's name match" do
+    ours = SugarORM::ForeignKeyViolation.new("missing", "unit_loans", "fk_unit_loans_team_id")
+    ours.on?("unit_loans", "team_id").should be_true
+    ours.on?("unit_loans", "member_id").should be_false
+    ours.on?("unit_teams", "team_id").should be_false
+    raw = SugarORM::ForeignKeyViolation.new("missing", "unit_loans", "unit_loans_team_id_fkey")
+    raw.on?("unit_loans", "team_id").should be_true
+    nameless = SugarORM::ForeignKeyViolation.new("missing", nil, "fk_unit_loans_team_id")
+    nameless.on?("unit_loans", "team_id").should be_false
+  end
+
+  it "is on a key whose name the schema cut and hashed to fit 63 bytes" do
+    table = SugarUnit::Chronicle.__sugar_table_name
+    name = SugarUnit::Chronicle.__sugar_foreign_keys.first.name
+    name.should eq(SugarORM::Catalog.foreign_key_name(table, "team_id"))
+    name.bytesize.should eq(63)
+    name.should start_with("fk_unit_chronicles_of_the_lending_library_and_its_many_")
+    SugarORM::Catalog.foreign_key_name("unit_loans", "team_id").should eq("fk_unit_loans_team_id")
+    SugarORM::ForeignKeyViolation.new("missing", table, name).on?(table, "team_id")
+      .should be_true
+  end
+end

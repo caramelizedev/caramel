@@ -227,12 +227,32 @@ describe "A locking query of a tenanted schema" do
 end
 
 describe "A foreign key between tenanted schemas" do
-  it "refuses a changeset that references another tenant's row" do
+  it "refuses a changeset that references another tenant's row, as if the row were gone" do
     acme, globex = two_tenants
     stranger = TenancySpec.author(globex, "Stranger")
+    SugarORM::Repo.transaction do
+      changeset = Tenancy.with(acme) do
+        Book.create(title: "Cross", isbn: "333", author_id: stranger.id)
+      end
+      changeset.saved?.should be_false
+      changeset.errors["author_id"].should eq(["does not exist"])
+    end
+  end
+
+  it "maps another tenant's row in an upsert changeset too, but raises from insert_all" do
+    acme, globex = two_tenants
+    stranger = TenancySpec.author(globex, "Stranger")
+    SugarORM::Repo.transaction do
+      upserted = Tenancy.with(acme) { upsert_book("333", "Cross", stranger) }
+      upserted.errors["author_id"].should eq(["does not exist"])
+    end
     expect_raises(SugarORM::ForeignKeyViolation, "fk_books_author_id") do
       SugarORM::Repo.transaction do
-        Tenancy.with(acme) { Book.create(title: "Cross", isbn: "333", author_id: stranger.id) }
+        Tenancy.with(acme) do
+          SugarORM::Repo.insert_all([
+            TenancySpec::BookUpsert.new(isbn: "333", title: "Cross", author_id: stranger.id),
+          ])
+        end
       end
     end
   end
