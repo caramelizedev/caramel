@@ -182,6 +182,28 @@ describe SugarORM::Query do
     end
   end
 
+  it "names a child's table in EXISTS, and leaves it unaliased for another schema" do
+    members = SugarUnit::Member.query.where(email: "ann@acme.dev")
+    sql = SugarUnit::Team.query.where(members: members).to_sql
+    sql.should contain(%(EXISTS \(SELECT 1 FROM "unit_members" WHERE ))
+    sql.should contain(%("unit_members"."team_id" = "unit_teams"."id" AND "email" = $1\)))
+  end
+
+  it "refuses a child query that limits, joins, locks or preloads" do
+    teams = SugarUnit::Team.query
+    members = SugarUnit::Member.query
+    message = "where takes a child query without joins, limit or offset"
+    expect_raises(ArgumentError, message) { teams.where(members: members.limit(1)) }
+    expect_raises(ArgumentError, message) { teams.where(members: members.offset(1)) }
+    expect_raises(ArgumentError, message) { teams.where(members: members.joins(:team)) }
+    expect_raises(ArgumentError, "a child query in where does not lock rows") do
+      teams.where(members: members.lock)
+    end
+    expect_raises(ArgumentError, "where takes a child query without preloads") do
+      teams.where(members: not(members.preload(:team)))
+    end
+  end
+
   it "refuses to count, test or delete through a lock" do
     locked = SugarUnit::Team.query.lock
     expect_raises(ArgumentError, "count does not lock rows; remove .lock from this query") do

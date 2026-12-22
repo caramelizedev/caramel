@@ -67,6 +67,7 @@ def exercise(db : DB::Database)
   Team.query.exists?(db) && Team.query.delete_all(db)
   Team.query.preload(:users, User.query.where(email: "a@b.c").order_by(:email)).to_a(db)
   Team::Query.preload(:profile, Profile.query.order_by(:id, :desc)).to_a(db)
+  Team.query.where(users: User.query.where(email: "a@b.c"), profile: not(Profile.query)).to_a(db)
   Team.query.preload(:users).where(seats: 3).or(Team.query.where(archived: true)).to_a(db)
 end
 

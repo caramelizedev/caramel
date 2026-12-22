@@ -34,7 +34,16 @@ module SugarSpec
       field score : Float64?
       belongs_to team : Team
       timestamps
+      has_many notes : Note
       index :email, unique: true
+    end
+  end
+
+  struct Note < SugarORM::Schema
+    schema "sugar_notes" do
+      field id : Int64, primary: true
+      field body : String
+      belongs_to user : User
     end
   end
 
@@ -52,6 +61,7 @@ module SugarSpec
       field id : Int64, primary: true
       field name : String
       belongs_to parent : Category?
+      has_many children : Category, foreign_key: :parent_id
     end
   end
 
@@ -249,22 +259,24 @@ module SugarSpec
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Parcel.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Sale.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Category.__sugar_table))
+      owner.exec(SugarORM::DDL.create_table(SugarSpec::Note.__sugar_table))
       SugarSpec::Sale.__sugar_table.indexes.each do |index|
         add = SugarORM::Differ::AddIndex.new("sugar_sales", index, concurrently: false)
         owner.exec(SugarORM::DDL.render(add))
       end
       tables = "sugar_teams, sugar_users, sugar_profiles, sugar_quotes, sugar_shelves, " \
-               "sugar_sales, sugar_deadlines, sugar_parcels, sugar_categories"
+               "sugar_sales, sugar_deadlines, sugar_parcels, sugar_categories, sugar_notes"
       sequences = "sugar_teams_id_seq, sugar_users_id_seq, sugar_profiles_id_seq, " \
                   "sugar_quotes_id_seq, sugar_shelves_id_seq, sugar_sales_id_seq, " \
-                  "sugar_deadlines_id_seq, sugar_parcels_id_seq, sugar_categories_id_seq"
+                  "sugar_deadlines_id_seq, sugar_parcels_id_seq, sugar_categories_id_seq, " \
+                  "sugar_notes_id_seq"
       owner.exec("GRANT SELECT, INSERT, UPDATE, DELETE ON #{tables} TO caramel_model_spec")
       owner.exec("GRANT USAGE, SELECT ON SEQUENCE #{sequences} TO caramel_model_spec")
       yield owner, runtime
     ensure
-      owner.exec("DROP TABLE IF EXISTS sugar_categories, sugar_parcels, sugar_deadlines, " \
-                 "sugar_sales, sugar_shelves, sugar_quotes, sugar_profiles, sugar_users, " \
-                 "sugar_teams")
+      owner.exec("DROP TABLE IF EXISTS sugar_notes, sugar_categories, sugar_parcels, " \
+                 "sugar_deadlines, sugar_sales, sugar_shelves, sugar_quotes, sugar_profiles, " \
+                 "sugar_users, sugar_teams")
       runtime.close
       owner.close
     end
@@ -1397,6 +1409,64 @@ describe "SugarORM with PostgreSQL" do
       second = -> { seen << SugarSpec::Team.query.lock.find!(team.id).seats }
       SugarSpec.contend(owner, first, second, rollback: true)
       seen.should eq([5])
+    end
+  end
+
+  it "keeps the parents that have, or lack, a child a query matches" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      acme = SugarSpec::Team.create!(name: "Acme")
+      brew = SugarSpec::Team.create!(name: "Brew")
+      SugarSpec::Team.create!(name: "Cask")
+      SugarSpec::User.create!(email: "ann@acme.test", team_id: acme.id)
+      SugarSpec::User.create!(email: "bo@brew.test", team_id: brew.id)
+      SugarSpec::Profile.create!(bio: "Roasters", team_id: brew.id)
+      teams = SugarSpec::Team.query.order_by(:name)
+      names = ->(query : SugarSpec::Team::QueryOf(NamedTuple())) { query.to_a.map(&.name) }
+      names.call(teams.where(users: SugarSpec::User.query)).should eq(["Acme", "Brew"])
+      names.call(teams.where(users: not(SugarSpec::User.query))).should eq(["Cask"])
+      acme_users = SugarSpec::User.query.where(email: "ann@acme.test")
+      names.call(teams.where(users: acme_users)).should eq(["Acme"])
+      names.call(teams.where(users: not(acme_users), profile: SugarSpec::Profile.query))
+        .should eq(["Brew"])
+      names.call(teams.where(users: acme_users).rest).should eq(["Brew", "Cask"])
+      sql = teams.where(seats: 5, users: acme_users).to_sql
+      sql.should contain(%("seats" = $1 AND EXISTS \(SELECT 1 FROM "sugar_users" WHERE ))
+      sql.should contain(%("sugar_users"."team_id" = "sugar_teams"."id" AND "email" = $2\)))
+      statements = SugarSpec.statements { teams.where(users: acme_users).to_a }
+      statements.should eq(1)
+    end
+  end
+
+  it "nests child queries to any depth, through other schemas and through its own" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      acme = SugarSpec::Team.create!(name: "Acme")
+      brew = SugarSpec::Team.create!(name: "Brew")
+      ann = SugarSpec::User.create!(email: "ann@acme.test", team_id: acme.id)
+      SugarSpec::User.create!(email: "bo@brew.test", team_id: brew.id)
+      SugarSpec::Note.create!(body: "Roast on Friday", user_id: ann.id)
+      friday = SugarSpec::Note.query.where(body: "Roast on Friday")
+      noted = SugarSpec::User.query.where(notes: friday)
+      SugarSpec::Team.query.where(users: noted).to_a.map(&.name).should eq(["Acme"])
+      silent = SugarSpec::User.query.where(notes: not(SugarSpec::Note.query))
+      SugarSpec::Team.query.where(users: silent).to_a.map(&.name).should eq(["Brew"])
+
+      tea = SugarSpec::Category.create!(name: "Tea")
+      green = SugarSpec::Category.create!(name: "Green", parent_id: tea.id)
+      SugarSpec::Category.create!(name: "Sencha", parent_id: green.id)
+      SugarSpec::Category.create!(name: "Coffee")
+      categories = SugarSpec::Category.query.order_by(:name)
+      parents = categories.where(children: SugarSpec::Category.query)
+      parents.to_a.map(&.name).should eq(["Green", "Tea"])
+      parents.to_sql.should contain(%(FROM "sugar_categories" AS "sugar_child" WHERE ))
+      leaves = categories.where(children: not(SugarSpec::Category.query))
+      leaves.to_a.map(&.name).should eq(["Coffee", "Sencha"])
+      grandparents = categories.where(children: SugarSpec::Category.query.where(
+        children: SugarSpec::Category.query))
+      grandparents.to_a.map(&.name).should eq(["Tea"])
+      grandparents.to_sql.should contain(%("sugar_child"."parent_id" = "sugar_child_1"."id"))
+      named = categories.where(children: SugarSpec::Category.query.where(
+        children: SugarSpec::Category.query.where(name: "Sencha")))
+      named.to_a.map(&.name).should eq(["Tea"])
     end
   end
 

@@ -94,6 +94,8 @@ module SugarORM
   # A query some other query can restrict its rows by: `T` is the schema whose keys it yields.
   abstract struct Subquery(T)
     abstract def __sugar_in_condition(column : String) : ::SugarORM::Condition
+    abstract def __sugar_exists_condition(key : String, owner : String,
+                                          owner_key : String) : ::SugarORM::Condition
   end
 
   # ` AND "<tenant column>" = $n`, with the tenant appended to *args*, when
@@ -474,6 +476,44 @@ module SugarORM
         )
       end
       ::SugarORM::PreloadScope.new(@clauses.conditions, @clauses.orders)
+    end
+
+    # The condition keyword `where` adds for a has_many or has_one child query; public for that
+    # call only. The child's own conditions and tenant go inside the EXISTS, which names the
+    # child's table, so a child query that itself narrows by its children nests to any depth.
+    # A child of the owner's own schema takes an alias no nested condition uses, so *owner*
+    # still names the outer row, and its nested conditions name the alias for its rows.
+    def __sugar_exists_condition(key : String, owner : String,
+                                 owner_key : String) : ::SugarORM::Condition
+      refuse_lock("a child query in where")
+      unless @clauses.joins.empty? && @clauses.limit.nil? && @clauses.offset.nil?
+        raise ArgumentError.new("where takes a child query without joins, limit or offset")
+      end
+      raise ArgumentError.new("where takes a child query without preloads") unless @preloads.empty?
+      predicates = conditions
+      table = child = T.__sugar_quoted_table
+      if table == owner
+        child = child_alias(predicates)
+        predicates = predicates.map do |predicate|
+          predicate.copy_with(sql: predicate.sql.gsub("#{table}.", "#{child}."))
+        end
+        table = "#{table} AS #{child}"
+      end
+      link = %(#{child}."#{key}" = #{owner}."#{owner_key}")
+      filters = ([link] + predicates.map(&.sql)).join(" AND ")
+      ::SugarORM::Condition.new("EXISTS (SELECT 1 FROM #{table} WHERE #{filters})",
+        predicates.flat_map(&.values))
+    end
+
+    # `"sugar_child"`, or `"sugar_child_<n>"` when a nested condition already uses that.
+    private def child_alias(predicates : Array(::SugarORM::Condition)) : String
+      name = %("sugar_child")
+      count = 0
+      while predicates.any?(&.sql.includes?(name))
+        count += 1
+        name = %("sugar_child_#{count}")
+      end
+      name
     end
 
     # The join `joins` adds to a query over another schema; public for that call only. The
