@@ -125,6 +125,20 @@ describe "A tenanted schema" do
     shelved.books.map(&.title).should eq(["Acme Shelved"])
   end
 
+  it "preloads a shared row's children through a query within the bound tenant" do
+    acme, globex = two_tenants
+    shelf = TenancySpec::Shelf.create!(name: "Classics")
+    TenancySpec.book(acme, TenancySpec.author(acme), "Acme Shelved", shelf: shelf)
+    TenancySpec.book(acme, TenancySpec.author(acme), "Acme Second", shelf: shelf)
+    TenancySpec.book(globex, TenancySpec.author(globex), "Globex Shelved", shelf: shelf)
+    titled = Book.query.where(title: not("Acme Second")).order_by(:title, :desc)
+    shelved = Tenancy.with(acme) { TenancySpec::Shelf.query.preload(:books, titled).first! }
+    shelved.books.map(&.title).should eq(["Acme Shelved"])
+    either = Book.query.where("title = ? OR title = ?", "Globex Shelved", "Acme Second")
+    shelved = Tenancy.with(acme) { TenancySpec::Shelf.query.preload(:books, either).first! }
+    shelved.books.map(&.title).should eq(["Acme Second"])
+  end
+
   it "preloads a shared row's reference to another tenant's row as nil" do
     acme, globex = two_tenants
     TenancySpec::Shelf.create!(name: "Picks", pick_id: foreign_book(globex).id)

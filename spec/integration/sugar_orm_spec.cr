@@ -167,6 +167,7 @@ module SugarSpec
   end
 
   alias Preloads = NamedTuple(users: Array(User), owner: User?, profile: Profile?)
+  alias ScopedPreloads = NamedTuple(users: Array(User), profile: Profile?)
 
   class Team::UpdateChangeset < SugarORM::Changeset(Team)
     param seats : Int32
@@ -642,6 +643,35 @@ describe "SugarORM with PostgreSQL" do
       found = SugarSpec::Team.query.preload(:users).find!(beta.id)
       found.users.map(&.id).should eq([cy.id])
       SugarSpec::Team.query.preload(:users).find(solo.id + 1000).should be_nil
+    end
+  end
+
+  it "preloads only the children a query keeps, in its order, in one statement" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      acme = SugarSpec::Team.create!(name: "Acme")
+      beta = SugarSpec::Team.create!(name: "Beta")
+      SugarSpec::User.create!(email: "ann@acme.dev", team_id: acme.id)
+      SugarSpec::User.create!(email: "bob@acme.dev", team_id: acme.id)
+      SugarSpec::User.create!(email: "cy@acme.dev", team_id: acme.id)
+      SugarSpec::User.create!(email: "di@beta.dev", team_id: beta.id)
+      %w[Acme-old Acme-new].each { |bio| SugarSpec::Profile.create!(bio: bio, team_id: acme.id) }
+      picked = SugarSpec::User.query.where("email LIKE ?", "%acme%")
+        .where(email: not("cy@acme.dev")).order_by(:email, :desc)
+      latest = SugarSpec::Profile.query.order_by(:id, :desc)
+      teams = SugarSpec::Team.query.order_by(:name)
+      loaded = [] of SugarORM::Loaded(SugarSpec::Team, SugarSpec::ScopedPreloads)
+      SugarSpec.statements do
+        loaded = teams.where("seats > ?", 0).preload(:users, picked).preload(:profile, latest).to_a
+      end.should eq(3)
+      loaded.map(&.users.map(&.email)).should eq([["bob@acme.dev", "ann@acme.dev"], [] of String])
+      loaded.map(&.profile.try(&.bio)).should eq(["Acme-new", nil])
+      everyone = teams.preload(:users, SugarSpec::User.query.order_by(:email, :desc))
+      everyone.find!(acme.id).users.map(&.email)
+        .should eq(["cy@acme.dev", "bob@acme.dev", "ann@acme.dev"])
+      older = SugarSpec::Profile.query.where(bio: "Acme-old").order_by(:id, :desc)
+      teams.preload(:profile, older).to_a.map(&.profile.try(&.bio)).should eq(["Acme-old", nil])
+      none = SugarSpec::Profile.query.where(bio: "Acme-lost")
+      teams.preload(:profile, none).to_a.map(&.profile).should eq([nil, nil])
     end
   end
 

@@ -19,29 +19,36 @@ module SugarORM
     forward_missing_to @record
   end
 
-  # Loads `T` rows whose `foreign_key` references each owner's primary key, of type `K`.
+  # What a preload's query adds to the statement that loads the children: its conditions,
+  # with `?` binds, and its orders, ahead of the primary key's.
+  record PreloadScope, conditions : Array(Condition) = [] of Condition,
+    orders : Array(String) = [] of String
+
+  # Loads `T` rows whose `foreign_key` references each owner's primary key, of type `K`,
+  # narrowed and ordered by *scope*.
   struct HasMany(O, T, K)
-    def initialize(@foreign_key : String)
+    def initialize(@foreign_key : String, @scope : PreloadScope = PreloadScope.new)
     end
 
     def load(owners : Array(O)) : Array(Array(T))
       grouped = {} of K => Array(T)
-      Associations.children(O, T, K, @foreign_key, owners) do |key, record|
+      Associations.children(O, T, K, @foreign_key, owners, @scope) do |key, record|
         (grouped[key] ||= [] of T) << record
       end
       owners.map { |owner| grouped[owner.__sugar_primary_value]? || [] of T }
     end
   end
 
-  # Loads the first `T` row (by primary key) whose `foreign_key` references each owner.
-  # One row per owner comes back, not every child.
+  # Loads the first `T` row whose `foreign_key` references each owner: first in *scope*'s
+  # order, then by primary key, among the rows *scope* keeps. One row per owner comes back,
+  # not every child.
   struct HasOne(O, T, K)
-    def initialize(@foreign_key : String)
+    def initialize(@foreign_key : String, @scope : PreloadScope = PreloadScope.new)
     end
 
     def load(owners : Array(O)) : Array(T?)
       found = {} of K => T
-      Associations.first_children(O, T, K, @foreign_key, owners) do |key, record|
+      Associations.first_children(O, T, K, @foreign_key, owners, @scope) do |key, record|
         found[key] = record
       end
       owners.map { |owner| found[owner.__sugar_primary_value]? }
@@ -83,20 +90,21 @@ module SugarORM
   end
 
   module Associations
-    # One query for every child of `owners`, yielding `{foreign key, child}`.
+    # One query for every child of `owners` *scope* keeps, yielding `{foreign key, child}`.
     def self.children(owner : O.class,
                       target : T.class,
                       key_type : K.class,
                       foreign_key : String,
                       owners : Array(O),
+                      scope : PreloadScope = PreloadScope.new,
                       & : K, T ->) : Nil forall O, T, K
       ids = owners.map(&.__sugar_primary_value).uniq!
       return if ids.empty?
       args = [ids] of Value
+      filters = filters(T, foreign_key, scope, args)
+      orders = scope.orders + [%("#{T.__sugar_primary_key}")]
       sql = "SELECT \"#{foreign_key}\", #{T.__sugar_select_list} " \
-            "FROM #{T.__sugar_quoted_table} " \
-            "WHERE \"#{foreign_key}\" = ANY($1)#{SugarORM.tenant_filter(T, args)} " \
-            "ORDER BY \"#{T.__sugar_primary_key}\""
+            "FROM #{T.__sugar_quoted_table} WHERE #{filters} ORDER BY #{orders.join(", ")}"
       Repo.query(sql, args) do |rows|
         rows.each do
           key = rows.read(K?)
@@ -106,21 +114,24 @@ module SugarORM
       end
     end
 
-    # One query for the lowest-keyed child of each of `owners`, yielding
-    # `{foreign key, child}`: `DISTINCT ON` keeps one row per owner.
+    # One query for the first child of each of `owners` among those *scope* keeps, in
+    # *scope*'s order and then by key, yielding `{foreign key, child}`: `DISTINCT ON` keeps
+    # one row per owner.
     def self.first_children(owner : O.class,
                             target : T.class,
                             key_type : K.class,
                             foreign_key : String,
                             owners : Array(O),
+                            scope : PreloadScope = PreloadScope.new,
                             & : K, T ->) : Nil forall O, T, K
       ids = owners.map(&.__sugar_primary_value).uniq!
       return if ids.empty?
       args = [ids] of Value
+      filters = filters(T, foreign_key, scope, args)
+      orders = [%("#{foreign_key}")] + scope.orders + [%("#{T.__sugar_primary_key}")]
       sql = "SELECT DISTINCT ON (\"#{foreign_key}\") \"#{foreign_key}\", " \
             "#{T.__sugar_select_list} FROM #{T.__sugar_quoted_table} " \
-            "WHERE \"#{foreign_key}\" = ANY($1)#{SugarORM.tenant_filter(T, args)} " \
-            "ORDER BY \"#{foreign_key}\", \"#{T.__sugar_primary_key}\""
+            "WHERE #{filters} ORDER BY #{orders.join(", ")}"
       Repo.query(sql, args) do |rows|
         rows.each do
           key = rows.read(K?)
@@ -128,6 +139,20 @@ module SugarORM
           yield key, record if key
         end
       end
+    end
+
+    # `"<foreign key>" = ANY($1)`, then *scope*'s conditions and the tenant's, each appending
+    # its values to *args*. Each condition is parenthesized, so an OR in a hand-written one
+    # stays inside it.
+    private def self.filters(target : T.class, foreign_key : String, scope : PreloadScope,
+                             args : Array(Value)) : String forall T
+      numbers = PlaceholderCounter.new(args.size)
+      parts = [%("#{foreign_key}" = ANY($1))]
+      scope.conditions.each do |condition|
+        parts << "(#{numbers.number(condition.sql)})"
+        args.concat(condition.values)
+      end
+      parts.join(" AND ") + SugarORM.tenant_filter(T, args)
     end
   end
 end
