@@ -1476,10 +1476,18 @@ module SugarORM
              "#{association[:name].id} : #{subquery.id} | ::SugarORM::Not(#{subquery.id}) | " +
                "#{unset.id}"
            end %}
-        {% signature = (signature + parent_params).join(", ") %}
-        {% where_forwarded = (columns.map(&.[:name]) + parents.map(&.[:name])).map do |name|
-             "#{name.id}: #{name.id}"
+        {% children = associations.select { |association| association[:kind] != "belongs_to" } %}
+        # A child query brings only its conditions, so a preload on it fails compilation.
+        {% child_params = children.map do |association|
+             query = "::SugarORM::Query(#{association[:target]}, ::NamedTuple())"
+             subquery = "::SugarORM::Subquery(#{association[:target]})"
+             unset = "::SugarORM::Unset = ::SugarORM::UNSET"
+             "#{association[:name].id} : #{query.id} | ::SugarORM::Not(#{subquery.id}) | " +
+               "#{unset.id}"
            end %}
+        {% signature = (signature + parent_params + child_params).join(", ") %}
+        {% where_names = columns.map(&.[:name]) + (parents + children).map(&.[:name]) %}
+        {% where_forwarded = where_names.map { |name| "#{name.id}: #{name.id}" } %}
 
         # Keyword conditions, checked against the columns at compile time: a
         # value, an Array (= ANY), a Range, or the literal `nil` (IS NULL). A
@@ -1519,6 +1527,13 @@ module SugarORM
               __sugar_conditions << ::SugarORM::WhereWords.parent(
                 {{ association[:key] }}, {{ association[:name].id }},
                 {{ association[:optional] ? true : false }}
+              )
+            end
+          {% end %}
+          {% for association in children %}
+            unless {{ association[:name].id }}.is_a?(::SugarORM::Unset)
+              __sugar_conditions << ::SugarORM::WhereWords.children(
+                {{ association[:key] }}, ::{{ @type }}, {{ association[:name].id }}
               )
             end
           {% end %}
@@ -1640,6 +1655,23 @@ module SugarORM
           def self.preload(association : Preload{{ camel.id }})
             new.preload(association)
           end
+
+          {% if association[:kind] != "belongs_to" %}
+            {% scoped = association[:kind] == "has_many" ? "HasMany" : "HasOne" %}
+            # Preloads only the {{ preloaded }} rows *query* keeps, in its order: its
+            # conditions and orders join the one statement the preload runs.
+            def preload(association : Preload{{ camel.id }},
+                        query : ::SugarORM::Query({{ preloaded }}, NamedTuple()))
+              loader = ::SugarORM::{{ scoped.id }}({{ model.id }}, {{ preloaded }},
+                {{ model.id }}::PrimaryKey).new({{ foreign_key }}, query.__sugar_preload_scope)
+              QueryOf.new(@clauses, @preloads.merge({{ association[:name].id }}: loader))
+            end
+
+            def self.preload(association : Preload{{ camel.id }},
+                             query : ::SugarORM::Query({{ preloaded }}, NamedTuple()))
+              new.preload(association, query)
+            end
+          {% end %}
 
           {% if association[:kind] == "belongs_to" %}
             # An INNER JOIN with the rows of {{ preloaded }} that *parent* matches (every row
