@@ -302,3 +302,19 @@ describe "A foreign key between tenanted schemas" do
     end
   end
 end
+
+describe "A partial unique index of a tenanted schema" do
+  it "holds within each tenant, among the rows its predicate keeps" do
+    acme, globex = two_tenants
+    Tenancy.with(acme) { TenancySpec::Coupon.create!(code: "SPRING") }
+    Tenancy.with(globex) { TenancySpec::Coupon.create!(code: "SPRING") }
+    Tenancy.with(acme) do
+      taken = TenancySpec::Coupon.create(code: "SPRING")
+      taken.errors["code"].should eq(["has already been taken"])
+      TenancySpec::Coupon.create!(code: "SPRING", retired_at: Time.utc)
+      TenancySpec::Coupon.query.count.should eq(2)
+    end
+    index = TenancySpec::Coupon.__sugar_table.indexes.find!(&.where)
+    index.columns.should eq(["code", "account_id"])
+  end
+end

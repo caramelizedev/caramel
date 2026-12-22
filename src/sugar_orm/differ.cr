@@ -237,16 +237,17 @@ module SugarORM
       swapped = Set(String).new
       declared.indexes.each do |index|
         found = indexes[index.name]?
-        next if found == index
+        next if same_index?(found, index)
         if found
           # A live index under the swap name is reused only when it already has the
           # declared definition: CREATE … IF NOT EXISTS would skip any other.
-          stale = indexes.reject { |name, live| live == index.copy_with(name: name) }.keys
+          stale = indexes.reject { |name, live| same_index?(live, index.copy_with(name: name)) }
+            .keys
           taken = declared_names | swapped | stale.to_set
           swap = index.copy_with(name: swap_name(index.name, taken))
           swapped << swap.name
           # A swap index a previous run built is kept; only the drop and rename remain.
-          unless indexes[swap.name]? == swap
+          unless same_index?(indexes[swap.name]?, swap)
             plan.online << AddIndex.new(table, swap, concurrently: true)
           end
           plan.online << DropIndex.new(table, index.name)
@@ -319,14 +320,24 @@ module SugarORM
       end
     end
 
+    # Whether *live*, as introspection read it, is *wanted*. A partial index's predicate is
+    # compared through the digest its name carries, since PostgreSQL rewrites the text.
+    private def self.same_index?(live : Catalog::Index?, wanted : Catalog::Index) : Bool
+      return false unless live && live.where.nil? == wanted.where.nil?
+      live.copy_with(where: wanted.where) == wanted
+    end
+
     # The temporary name a changed index is built under, within 63 bytes: the
     # name with SWAP_SUFFIX, or with `_swap2`, `_swap3`… when that is the name
-    # itself or one of the *taken* names.
+    # itself or one of the *taken* names. A partial index's `_where_<digest>` stays last,
+    # so its swap index still reads as SugarORM's own partial index.
     def self.swap_name(name : String, taken : Set(String)) : String
+      tail = name[/_where_\d+\z/]? || ""
+      base = name[0, name.size - tail.size]
       attempt = 1
       loop do
         suffix = attempt == 1 ? SWAP_SUFFIX : "#{SWAP_SUFFIX}#{attempt}"
-        candidate = "#{name[0, 63 - suffix.size]}#{suffix}"
+        candidate = "#{base[0, 63 - suffix.size - tail.size]}#{suffix}#{tail}"
         return candidate unless candidate == name || taken.includes?(candidate)
         attempt += 1
       end
@@ -369,6 +380,8 @@ module SugarORM
       indexes = OnlineIndexes.new
       plan.online.each do |operation|
         next unless operation.is_a?(AddIndex) && operation.index.unique
+        # A partial unique index backs no foreign key.
+        next if operation.index.where
         indexes[{operation.table, operation.index.columns.sort}] = operation.index
       end
       indexes

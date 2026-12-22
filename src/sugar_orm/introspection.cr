@@ -8,7 +8,7 @@ module SugarORM
     def self.to_json(tables : Array(Table)) : String
       JSON.build do |json|
         json.object do
-          json.field "version", 3
+          json.field "version", 4
           json.field "tables" do
             json.array do
               tables.each do |table|
@@ -36,6 +36,7 @@ module SugarORM
                           json.field "name", index.name
                           json.field "columns", index.columns
                           json.field "unique", index.unique
+                          json.field "where", index.where
                         end
                       end
                     end
@@ -78,7 +79,10 @@ module SugarORM
     def self.from_json(text : String) : Array(Table)
       document = JSON.parse(text)
       version = document["version"].as_i
-      raise ArgumentError.new("unsupported schema document version") unless version == 3
+      # Version 3 has no index predicates; it reads as version 4 without partial indexes.
+      unless version.in?(3, 4)
+        raise ArgumentError.new("unsupported schema document version")
+      end
       document["tables"].as_a.map do |table|
         columns = table["columns"].as_a.map do |column|
           Column.new(
@@ -96,6 +100,7 @@ module SugarORM
             name: index["name"].as_s,
             columns: index["columns"].as_a.map(&.as_s),
             unique: index["unique"].as_bool,
+            where: index["where"]?.try(&.as_s?),
           )
         end
         foreign_keys = table["foreign_keys"].as_a.map do |key|
@@ -178,14 +183,15 @@ module SugarORM
 
     INDEXES = <<-SQL
       SELECT t.relname::text, i.relname::text, x.indisunique, x.indisvalid,
-             x.indexprs IS NOT NULL OR x.indpred IS NOT NULL
+             x.indexprs IS NOT NULL
                OR EXISTS (SELECT 1 FROM pg_constraint con \
                  WHERE con.conindid = x.indexrelid AND con.contype IN ('p', 'u', 'x')),
              ARRAY(SELECT a.attname::text
                    FROM unnest(x.indkey::int2[]) WITH ORDINALITY AS k(attnum, position)
                    JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.attnum
                    WHERE k.position <= x.indnkeyatts
-                   ORDER BY k.position)
+                   ORDER BY k.position),
+             pg_get_expr(x.indpred, x.indrelid)
       FROM pg_index x
       JOIN pg_class i ON i.oid = x.indexrelid
       JOIN pg_class t ON t.oid = x.indrelid
@@ -224,7 +230,7 @@ module SugarORM
       SQL
 
     COLUMN_ROW      = {String, String, String, Bool, String?, Bool, Bool}
-    INDEX_ROW       = {String, String, Bool, Bool, Bool, Array(String)}
+    INDEX_ROW       = {String, String, Bool, Bool, Bool, Array(String), String?}
     FOREIGN_KEY_ROW = {String, String, Array(String), String, Array(String), String}
     CHECK_ROW       = {String, String, String}
 
@@ -307,23 +313,23 @@ module SugarORM
       checks
     end
 
-    # Valid plain indexes by table; an invalid index, or one the differ cannot
-    # compare, is reported instead.
+    # Valid plain indexes by table, and the partial ones SugarORM named; an invalid
+    # index, or one the differ cannot compare, is reported instead.
     private def self.read_indexes(db : DB::Database | DB::Connection,
                                   invalid : Array(String),
                                   skipped : Array(String))
       indexes = by_table(Catalog::Index)
       rows = db.query_all(INDEXES, as: INDEX_ROW)
-      rows.each do |table, name, unique, valid, special, names|
+      rows.each do |table, name, unique, valid, special, names, predicate|
         if !valid
           invalid << name
-        elsif special
+        elsif special || (predicate && !Catalog.partial_index_name?(table, name))
           # The differ ignores Caramel-owned tables whole, indexes included.
           next if table.starts_with?("caramel_")
           skipped << "skipped index #{name} on #{table} " \
                      "(expression, partial or constraint index)"
         else
-          indexes[table] << Catalog::Index.new(name, names, unique)
+          indexes[table] << Catalog::Index.new(name, names, unique, predicate)
         end
       end
       indexes

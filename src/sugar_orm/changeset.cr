@@ -192,7 +192,8 @@ module SugarORM
         {% on.raise "#{schema} has no unique index on #{columns.join(", ").id}.\n" +
                     "Unique indexes: #{targets.empty? ? "none".id : names.id}\n" +
                     "Remediation: add `index :#{columns.join(", :").id}, unique: true` " +
-                    "to #{schema}'s schema block, or name one of its unique indexes." +
+                    "to #{schema}'s schema block, or name one of its unique indexes " +
+                    "(a partial one, with `where:`, is no upsert target)." +
                     location %}
       {% end %}
       {% conflict = targets[key] %}

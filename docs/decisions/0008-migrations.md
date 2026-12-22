@@ -19,7 +19,7 @@ Migrations are derived by diffing the declared schema against a catalog snapshot
 7. **Every other migration commits alone, and a lock timeout is retried.** Each transactional migration runs in a transaction of its own that also writes its journal row, so a failure keeps the migrations before it. A migration that times out waiting for a lock rolls back and runs again a few times before `migrate` stops. Online migrations run with no lock timeout.
 8. **The linter runs over every pending migration before any statement executes.** It refuses a migration that locks an existing table against its writes, destroys or rewrites its rows, or hides such a statement in a `DO` block. An annotation above the statement that names the rule and its subject overrules it. A table the migration creates is exempt; a function body is not read.
 9. **A rename or a drop is declared in the schema, and the differ halts on anything else that loses data.** It halts with a remedy instead of emitting destructive DDL. Derived SQL carries the annotation the linter accepts; hand-written SQL must state it.
-10. **SugarORM owns only what it names.** An undeclared check, index or key that carries a SugarORM name is dropped. Any other is left in place. The framework's own tables are outside the diff.
+10. **SugarORM owns only what it names.** An undeclared check, index or key that carries a SugarORM name is dropped. Any other is left in place. The framework's own tables are outside the diff. A partial index's name ends in `_where_` and a digest of its predicate, so it is compared by name and a changed predicate builds a new index; its swap index keeps that ending, and its table name has at most 30 bytes, so the name keeps the start and end that mark it SugarORM's. Any other partial or expression index is left in place.
 11. **Only development may override.** There, a flag turns lint violations and overridable halts into warnings. Test and production, which includes staging, always enforce.
 12. **`migrate` reports schema drift after migrating, and changes nothing.**
 
@@ -35,4 +35,5 @@ Migrations are derived by diffing the declared schema against a catalog snapshot
 - The linter reads a `DO` block's body so that the block hides nothing from it. A function body is not read, because it runs only when called. A table the migration creates has no rows and no readers.
 - Explicit rename and drop intent turns the most common source of data loss into a compile-visible, reviewable declaration.
 - Ownership by name keeps a DBA's index or a hand-added key through the next diff, while removing a declaration still removes what it built.
+- PostgreSQL rewrites a predicate's text, as it does a check's, so a partial index can only be compared by name. Rejected: expression indexes for now; a unique violation and an upsert name the columns an index leads with, which an expression has none of.
 - Native PostgreSQL features are used directly, not abstracted.

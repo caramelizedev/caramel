@@ -145,6 +145,7 @@ module SugarORM
         sql << "CONCURRENTLY IF NOT EXISTS " if operation.concurrently
         sql << quote(index.name) << " ON " << quote(operation.table)
         sql << " (" << index.columns.join(", ") { |column| quote(column) } << ')'
+        index.where.try { |predicate| sql << " WHERE (" << predicate << ')' }
       end
     end
 

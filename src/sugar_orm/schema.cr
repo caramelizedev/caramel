@@ -542,6 +542,8 @@ module SugarORM
                    columns: [key],
                    unique:  false,
                    tenant:  false,
+                   where:   nil,
+                   suffix:  "",
                  } %}
             {% end %}
           {% else %}
@@ -566,19 +568,30 @@ module SugarORM
             {% statement.raise problem + statement_at %}
           {% end %}
           {% unique = false %}
+          {% predicate = nil %}
           {% for argument in named %}
-            {% unique_option = argument.name.stringify == "unique" %}
-            {% unless unique_option && argument.value.is_a?(BoolLiteral) %}
+            {% option = argument.name.stringify %}
+            {% if option == "unique" && argument.value.is_a?(BoolLiteral) %}
+              {% unique = argument.value %}
+            {% elsif option == "where" && argument.value.is_a?(StringLiteral) %}
+              {% predicate = argument.value %}
+              {% if predicate.strip.empty? || predicate =~ /;/ %}
+                {% problem = "index where: takes one SQL condition without ';', " +
+                             "like `where: \"deleted_at IS NULL\"`." %}
+                {% statement.raise problem + statement_at %}
+              {% end %}
+            {% else %}
               {% problem = "Unknown index option '#{argument.name}'.\n" +
-                           "Remediation: the only option is `unique: true`." %}
+                           "Remediation: an index takes `unique: true` and " +
+                           "`where: \"SQL condition\"`." %}
               {% statement.raise problem + statement_at %}
             {% end %}
-            {% unique = argument.value %}
           {% end %}
           {% explicit_indexes << {
                node:    statement,
                columns: statement.args.map(&.id.stringify),
                unique:  unique,
+               where:   predicate,
              } %}
 
         {% elsif kind == "json" %}
@@ -677,6 +690,8 @@ module SugarORM
              columns: [tenant_column, primary[0]],
              unique:  true,
              tenant:  true,
+             where:   nil,
+             suffix:  "",
            } %}
         {% indexes = [tenant_index] + indexes %}
       {% end %}
@@ -732,31 +747,56 @@ module SugarORM
           {% end %}
         {% end %}
         {% index_name = "index_#{table.id}_on_#{index[:columns].join("_and_").id}" %}
-        {% replaced = indexes.reject { |existing| existing[:name] == index_name } %}
+        {% suffix = "" %}
+        {% if index[:where] %}
+          {% digest = 5381 %}
+          {% for character in index[:where].chars %}
+            {% digest = (digest * 33 + character.ord) % 1000003 %}
+          {% end %}
+          {% suffix = "_where_#{digest}" %}
+          # `index_<table>_on_`, a cut list's `_<fnv8>` and `_where_` with up to seven digits
+          # must fit 63 bytes, so the name keeps the start and end that mark it SugarORM's.
+          {% if table.size > 30 %}
+            {% problem = "A partial index needs a table name of at most 30 bytes, " +
+                         "so its name fits PostgreSQL's 63 with `index_<table>_on_` and " +
+                         "`_where_<digest>`; '#{table.id}' has #{table.size}.\n" +
+                         "Remediation: shorten the table name, or drop where: from this index." %}
+            {% node.raise problem + "\n  --> #{node.filename.id}:" +
+                          "#{node.line_number}:#{node.column_number}" %}
+          {% end %}
+        {% end %}
+        {% replaced = indexes.reject do |existing|
+             existing[:name] == index_name && existing[:suffix] == suffix
+           end %}
         {% indexed = index[:columns] %}
         {% if tenant && index[:unique] && !indexed.includes?(tenant[:column]) %}
           {% indexed = indexed + [tenant[:column]] %}
         {% end %}
-        {% entry = {name: index_name, columns: indexed, unique: index[:unique], tenant: false} %}
+        {% entry = {name: index_name, columns: indexed, unique: index[:unique], tenant: false,
+                    where: index[:where], suffix: suffix} %}
         {% indexes = replaced + [entry] %}
-        {% if index[:unique] %}
+        {% if index[:unique] && !index[:where] %}
           {% unique_targets << {key: index[:columns].join("_and_"), columns: indexed} %}
         {% end %}
       {% end %}
-      # An index or key name over PostgreSQL's 63 bytes is cut to 54 and ends in
-      # `_<fnv8>`, the FNV-1a 32-bit hash of the whole name, as `Catalog.index_name` and
-      # `Catalog.foreign_key_name` build it at run time.
+      # An index or key name over PostgreSQL's 63 bytes is cut and ends in `_<fnv8>`, the
+      # FNV-1a 32-bit hash of the whole name, as `Catalog.index_name` and
+      # `Catalog.foreign_key_name` build it at run time. A partial index's `_where_<digest>`
+      # follows the cut, as in `Catalog.partial_index_name`.
       {% for entry in indexes + foreign_keys %}
         {% name = entry[:name] %}
-        {% if name.size > 63 %}
+        {% suffix = entry[:suffix] || "" %}
+        {% limit = 63 - suffix.size %}
+        {% if name.size > limit %}
           {% hash = 2166136261 %}
           {% for char in name.chars %}
             {% hash = ((hash ^ char.ord) * 16777619) % 4294967296 %}
           {% end %}
           {% digits = "0123456789abcdef".chars %}
           {% hex = [28, 24, 20, 16, 12, 8, 4, 0].map { |shift| digits[(hash >> shift) & 15] } %}
-          {% entry[:name] = "#{name[0...54].id}_#{hex.join("").id}" %}
+          {% name = "#{name[0...(limit - 9)].id}_#{hex.join("").id}" %}
         {% end %}
+        {% entry[:name] = name + suffix %}
       {% end %}
       {% if json_line %}
         {% node = json_line[:node] %}
@@ -1367,6 +1407,7 @@ module SugarORM
                 name: {{ index[:name] }},
                 columns: {{ index[:columns] }} of String,
                 unique: {{ index[:unique] }},
+                where: {{ index[:where] }},
               ),
             {% end %}
           ] of ::SugarORM::Catalog::Index,

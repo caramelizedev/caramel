@@ -174,6 +174,84 @@ describe SugarORM::Migrator do
     end
   end
 
+  it "builds a partial unique index, reads it back by name and replaces it " \
+     "when its predicate changes" do
+    id = Catalog::Column.new("id", "bigint", false, nil, primary: true, identity: true)
+    email = Catalog::Column.new("email", "text", false, nil)
+    deleted = Catalog::Column.new("deleted_at", "timestamp with time zone", true, nil)
+    partial = ->(predicate : String) do
+      Catalog::Index.new(Catalog.partial_index_name("logins", ["email"], predicate), ["email"],
+        unique: true, where: predicate)
+    end
+    live_only = partial.call("deleted_at IS NULL")
+    declared = [Catalog::Table.new("logins", [id, email, deleted], [live_only])]
+    with_scratch_database do |db|
+      creation = SugarORM::Differ.diff(declared, [] of Catalog::Table)
+      create = SugarORM::Migration.new(1_i64, "create",
+        SugarORM::DDL.statements(creation.transactional))
+      SugarORM::Migrator.new(db, [create]).migrate.should eq(1)
+      db.exec("CREATE UNIQUE INDEX hand_written ON logins (lower(email)) WHERE deleted_at IS NULL")
+      db.exec("CREATE INDEX index_logins_on_email_typed ON logins (email) WHERE email <> ''")
+
+      snapshot = SugarORM::Introspection.read(db)
+      live = snapshot.tables.find! { |table| table.name == "logins" }
+      live.indexes.map(&.name).should eq([live_only.name])
+      live.indexes.first.where.should eq("(deleted_at IS NULL)")
+      snapshot.skipped.should contain(
+        "skipped index index_logins_on_email_typed on logins " \
+        "(expression, partial or constraint index)")
+      SugarORM::Differ.diff(declared, snapshot).clean?.should be_true
+
+      db.exec("INSERT INTO logins (email, deleted_at) VALUES ('a@x', now()), ('a@x', now())")
+      db.exec("INSERT INTO logins (email) VALUES ('a@x')")
+      expect_raises(PQ::PQError, live_only.name) do
+        db.exec("INSERT INTO logins (email) VALUES ('a@x')")
+      end
+
+      changed = partial.call("deleted_at IS NULL AND email <> ''")
+      wanted = [declared[0].copy_with(indexes: [changed])]
+      plan = SugarORM::Differ.diff(wanted, SugarORM::Introspection.read(db))
+      plan.transactional.should be_empty
+      online = SugarORM::Migration.new(2_i64, "replace", SugarORM::DDL.statements(plan.online))
+      SugarORM::Linter.lint([online]).should be_empty
+      SugarORM::Migrator.new(db, [create, online]).migrate.should eq(1)
+      after = SugarORM::Introspection.read(db)
+      after.tables.find! { |table| table.name == "logins" }.indexes.map(&.name)
+        .should eq([changed.name])
+      SugarORM::Differ.diff(wanted, after).clean?.should be_true
+    end
+  end
+
+  it "reads back a partial swap index an interrupted migration left, and finishes the swap" do
+    id = Catalog::Column.new("id", "bigint", false, nil, primary: true, identity: true)
+    email = Catalog::Column.new("email", "text", false, nil)
+    deleted = Catalog::Column.new("deleted_at", "timestamp with time zone", true, nil)
+    predicate = "deleted_at IS NULL"
+    name = Catalog.partial_index_name("logins", ["email"], predicate)
+    unique = Catalog::Index.new(name, ["email"], unique: true, where: predicate)
+    declared = [Catalog::Table.new("logins", [id, email, deleted], [unique])]
+    with_scratch_database do |db|
+      creation = SugarORM::Differ.diff(declared, [] of Catalog::Table)
+      SugarORM::DDL.statements(creation.transactional).each { |statement| db.exec(statement) }
+
+      plain = [declared[0].copy_with(indexes: [unique.copy_with(unique: false)])]
+      plan = SugarORM::Differ.diff(plain, SugarORM::Introspection.read(db))
+      statements = SugarORM::DDL.statements(plan.online)
+      statements.size.should eq(3)
+      db.exec(statements.first)
+
+      snapshot = SugarORM::Introspection.read(db)
+      swap = name.sub("_where_", "_swap_where_")
+      live = snapshot.tables.find! { |table| table.name == "logins" }
+      live.indexes.map(&.name).sort!.should eq([name, swap].sort)
+      snapshot.skipped.none?(&.includes?(swap)).should be_true
+      rest = SugarORM::DDL.statements(SugarORM::Differ.diff(plain, snapshot).online)
+      rest.should eq(statements[1..])
+      rest.each { |statement| db.exec(statement) }
+      SugarORM::Differ.diff(plain, SugarORM::Introspection.read(db)).clean?.should be_true
+    end
+  end
+
   it "reads back range and expression checks, so the re-diff of a created table is empty" do
     id = Catalog::Column.new("id", "bigint", false, nil, primary: true, identity: true)
     integer = ->(name : String) { Catalog::Column.new(name, "integer", false, nil) }

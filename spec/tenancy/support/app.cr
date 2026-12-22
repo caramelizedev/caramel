@@ -56,6 +56,17 @@ module TenancySpec
     end
   end
 
+  # A code is unique among its tenant's coupons that are not retired.
+  struct Coupon < SugarORM::Schema
+    schema "coupons" do
+      field id : UUID, primary: true
+      tenant account : Account
+      field code : String
+      field retired_at : Time?
+      index :code, unique: true, where: "retired_at IS NULL"
+    end
+  end
+
   # Shared by every tenant; its books and its pick are tenanted.
   struct Shelf < SugarORM::Schema
     schema "shelves" do
