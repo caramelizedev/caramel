@@ -270,6 +270,10 @@ cases = {
     "Counter already has the version field 'lock_version'.",
     "Remediation: keep a single `version: true` field.",
   ],
+  "compile_lock_positional_wait" => [
+    "compile_lock_positional_wait.cr:3:12",
+    "wrong number of arguments for 'Team::QueryOf(NamedTuple())#lock' (given 2, expected 0..1)",
+  ],
   "compile_foreign_key_constraint_not_reference" => [
     "compile_foreign_key_constraint_not_reference.cr:8:31",
     "expected argument #1 to 'User::Signup#foreign_key_constraint' to match a member of " \

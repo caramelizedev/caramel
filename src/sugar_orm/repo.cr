@@ -129,6 +129,15 @@ module SugarORM
     end
   end
 
+  # PostgreSQL SQLSTATE 55P03: a lock was not free, under `lock(wait: :nowait)` or a
+  # `lock_timeout`. Retrying the transaction at once would meet the same lock, so
+  # `Repo.transaction(retries:)` does not.
+  class LockNotAvailable < Error
+    def self.from(error : PQ::PQError) : self
+      new(error.message, error)
+    end
+  end
+
   # Unset keyword arguments in generated signatures.
   struct Unset
   end
@@ -398,6 +407,7 @@ module SugarORM
       when "23514" then CheckViolation.from(error)
       when "40001" then SerializationFailure.from(error)
       when "40P01" then DeadlockDetected.from(error)
+      when "55P03" then LockNotAvailable.from(error)
       else              error
       end
     end
