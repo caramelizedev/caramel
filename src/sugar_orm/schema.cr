@@ -1477,10 +1477,12 @@ module SugarORM
                "#{unset.id}"
            end %}
         {% children = associations.select { |association| association[:kind] != "belongs_to" } %}
+        # A child query brings only its conditions, so a preload on it fails compilation.
         {% child_params = children.map do |association|
+             query = "::SugarORM::Query(#{association[:target]}, ::NamedTuple())"
              subquery = "::SugarORM::Subquery(#{association[:target]})"
              unset = "::SugarORM::Unset = ::SugarORM::UNSET"
-             "#{association[:name].id} : #{subquery.id} | ::SugarORM::Not(#{subquery.id}) | " +
+             "#{association[:name].id} : #{query.id} | ::SugarORM::Not(#{subquery.id}) | " +
                "#{unset.id}"
            end %}
         {% signature = (signature + parent_params + child_params).join(", ") %}
