@@ -754,6 +754,16 @@ module SugarORM
             {% digest = (digest * 33 + character.ord) % 1000003 %}
           {% end %}
           {% suffix = "_where_#{digest}" %}
+          # `index_<table>_on_`, a cut list's `_<fnv8>` and `_where_` with up to seven digits
+          # must fit 63 bytes, so the name keeps the start and end that mark it SugarORM's.
+          {% if table.size > 30 %}
+            {% problem = "A partial index needs a table name of at most 30 bytes, " +
+                         "so its name fits PostgreSQL's 63 with `index_<table>_on_` and " +
+                         "`_where_<digest>`; '#{table.id}' has #{table.size}.\n" +
+                         "Remediation: shorten the table name, or drop where: from this index." %}
+            {% node.raise problem + "\n  --> #{node.filename.id}:" +
+                          "#{node.line_number}:#{node.column_number}" %}
+          {% end %}
         {% end %}
         {% replaced = indexes.reject do |existing|
              existing[:name] == index_name && existing[:suffix] == suffix

@@ -222,6 +222,36 @@ describe SugarORM::Migrator do
     end
   end
 
+  it "reads back a partial swap index an interrupted migration left, and finishes the swap" do
+    id = Catalog::Column.new("id", "bigint", false, nil, primary: true, identity: true)
+    email = Catalog::Column.new("email", "text", false, nil)
+    deleted = Catalog::Column.new("deleted_at", "timestamp with time zone", true, nil)
+    predicate = "deleted_at IS NULL"
+    name = Catalog.partial_index_name("logins", ["email"], predicate)
+    unique = Catalog::Index.new(name, ["email"], unique: true, where: predicate)
+    declared = [Catalog::Table.new("logins", [id, email, deleted], [unique])]
+    with_scratch_database do |db|
+      creation = SugarORM::Differ.diff(declared, [] of Catalog::Table)
+      SugarORM::DDL.statements(creation.transactional).each { |statement| db.exec(statement) }
+
+      plain = [declared[0].copy_with(indexes: [unique.copy_with(unique: false)])]
+      plan = SugarORM::Differ.diff(plain, SugarORM::Introspection.read(db))
+      statements = SugarORM::DDL.statements(plan.online)
+      statements.size.should eq(3)
+      db.exec(statements.first)
+
+      snapshot = SugarORM::Introspection.read(db)
+      swap = name.sub("_where_", "_swap_where_")
+      live = snapshot.tables.find! { |table| table.name == "logins" }
+      live.indexes.map(&.name).sort!.should eq([name, swap].sort)
+      snapshot.skipped.none?(&.includes?(swap)).should be_true
+      rest = SugarORM::DDL.statements(SugarORM::Differ.diff(plain, snapshot).online)
+      rest.should eq(statements[1..])
+      rest.each { |statement| db.exec(statement) }
+      SugarORM::Differ.diff(plain, SugarORM::Introspection.read(db)).clean?.should be_true
+    end
+  end
+
   it "reads back range and expression checks, so the re-diff of a created table is empty" do
     id = Catalog::Column.new("id", "bigint", false, nil, primary: true, identity: true)
     integer = ->(name : String) { Catalog::Column.new(name, "integer", false, nil) }

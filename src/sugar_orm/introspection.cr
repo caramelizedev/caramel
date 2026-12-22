@@ -79,7 +79,10 @@ module SugarORM
     def self.from_json(text : String) : Array(Table)
       document = JSON.parse(text)
       version = document["version"].as_i
-      raise ArgumentError.new("unsupported schema document version") unless version == 4
+      # Version 3 has no index predicates; it reads as version 4 without partial indexes.
+      unless version.in?(3, 4)
+        raise ArgumentError.new("unsupported schema document version")
+      end
       document["tables"].as_a.map do |table|
         columns = table["columns"].as_a.map do |column|
           Column.new(
@@ -97,7 +100,7 @@ module SugarORM
             name: index["name"].as_s,
             columns: index["columns"].as_a.map(&.as_s),
             unique: index["unique"].as_bool,
-            where: index["where"].as_s?,
+            where: index["where"]?.try(&.as_s?),
           )
         end
         foreign_keys = table["foreign_keys"].as_a.map do |key|

@@ -417,10 +417,34 @@ describe SugarORM::Differ do
 
     plain = same.copy_with(unique: false)
     swapped = Differ.diff([books(indexes: [plain])], [books(indexes: [live])])
+    swap_name = live.name.sub("_where_", "_swap_where_")
     sql(swapped.online).first.should eq(
-      %(CREATE INDEX CONCURRENTLY IF NOT EXISTS "#{live.name}_swap" ) +
+      %(CREATE INDEX CONCURRENTLY IF NOT EXISTS "#{swap_name}" ) +
       %(ON "books" ("isbn") WHERE (deleted_at IS NULL))
     )
+    Catalog.partial_index_name?("books", swap_name).should be_true
+  end
+
+  it "keeps a partial swap index a previous run built, whose predicate PostgreSQL rewrote" do
+    name = Catalog.partial_index_name("books", ["isbn"], "deleted_at IS NULL")
+    live = Catalog::Index.new(name, ["isbn"], unique: true, where: "(deleted_at IS NULL)")
+    swap = live.copy_with(name: name.sub("_where_", "_swap_where_"), unique: false)
+    declared = live.copy_with(unique: false, where: "deleted_at IS NULL")
+    plan = Differ.diff([books(indexes: [declared])], [books(indexes: [live, swap])])
+    sql(plan.online).should eq([
+      %(DROP INDEX CONCURRENTLY IF EXISTS "#{name}"),
+      %(ALTER INDEX "#{swap.name}" RENAME TO "#{name}"),
+    ])
+  end
+
+  it "keeps a long partial index's predicate digest last in its swap name" do
+    name = Catalog.partial_index_name("books", ["a" * 60], "deleted_at IS NULL")
+    name.bytesize.should eq(63)
+    swap = Differ.swap_name(name, Set(String).new)
+    swap.bytesize.should eq(63)
+    swap.should start_with("index_books_on_aaaa")
+    swap.should end_with("_swap" + name[/_where_\d+\z/])
+    Catalog.partial_index_name?("books", swap).should be_true
   end
 
   it "changes indexes on existing tables in a separate CONCURRENTLY migration" do
@@ -700,8 +724,16 @@ describe SugarORM::Catalog do
     expect_raises(ArgumentError, "invalid schema document") { Catalog.from_json(unnamed) }
   end
 
-  it "refuses a schema document of an earlier version" do
-    earlier = %({"version":3,"tables":[]})
+  it "reads a version 3 document, which has no index predicates, and refuses an older one" do
+    index = Catalog::Index.new("index_books_on_email", ["email"], unique: true)
+    tables = [books([nullable("email")], [index])]
+    document = JSON.parse(Catalog.to_json(tables)).as_h
+    document["version"] = JSON::Any.new(3_i64)
+    document["tables"].as_a.each do |table|
+      table["indexes"].as_a.each(&.as_h.delete("where"))
+    end
+    Catalog.from_json(document.to_json).should eq(tables)
+    earlier = %({"version":2,"tables":[]})
     expect_raises(ArgumentError, "unsupported schema document version") do
       Catalog.from_json(earlier)
     end

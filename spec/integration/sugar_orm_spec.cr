@@ -55,6 +55,16 @@ module SugarSpec
     end
   end
 
+  # An address is unique among the logins that are not deleted.
+  struct Login < SugarORM::Schema
+    schema "sugar_logins" do
+      field id : Int64, primary: true
+      field email : String
+      field deleted_at : Time?
+      index :email, unique: true, where: "deleted_at IS NULL"
+    end
+  end
+
   record Rate, text : String
 
   module RateCodec
@@ -248,22 +258,28 @@ module SugarSpec
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Parcel.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Sale.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Category.__sugar_table))
+      owner.exec(SugarORM::DDL.create_table(SugarSpec::Login.__sugar_table))
+      SugarSpec::Login.__sugar_table.indexes.each do |index|
+        owner.exec(SugarORM::DDL.render(SugarORM::Differ::AddIndex.new("sugar_logins", index,
+          concurrently: false)))
+      end
       SugarSpec::Sale.__sugar_table.indexes.each do |index|
         add = SugarORM::Differ::AddIndex.new("sugar_sales", index, concurrently: false)
         owner.exec(SugarORM::DDL.render(add))
       end
       tables = "sugar_teams, sugar_users, sugar_profiles, sugar_quotes, sugar_shelves, " \
-               "sugar_sales, sugar_deadlines, sugar_parcels, sugar_categories"
+               "sugar_sales, sugar_deadlines, sugar_parcels, sugar_categories, sugar_logins"
       sequences = "sugar_teams_id_seq, sugar_users_id_seq, sugar_profiles_id_seq, " \
                   "sugar_quotes_id_seq, sugar_shelves_id_seq, sugar_sales_id_seq, " \
-                  "sugar_deadlines_id_seq, sugar_parcels_id_seq, sugar_categories_id_seq"
+                  "sugar_deadlines_id_seq, sugar_parcels_id_seq, sugar_categories_id_seq, " \
+                  "sugar_logins_id_seq"
       owner.exec("GRANT SELECT, INSERT, UPDATE, DELETE ON #{tables} TO caramel_model_spec")
       owner.exec("GRANT USAGE, SELECT ON SEQUENCE #{sequences} TO caramel_model_spec")
       yield owner, runtime
     ensure
-      owner.exec("DROP TABLE IF EXISTS sugar_categories, sugar_parcels, sugar_deadlines, " \
-                 "sugar_sales, sugar_shelves, sugar_quotes, sugar_profiles, sugar_users, " \
-                 "sugar_teams")
+      owner.exec("DROP TABLE IF EXISTS sugar_logins, sugar_categories, sugar_parcels, " \
+                 "sugar_deadlines, sugar_sales, sugar_shelves, sugar_quotes, sugar_profiles, " \
+                 "sugar_users, sugar_teams")
       runtime.close
       owner.close
     end
@@ -704,6 +720,17 @@ describe "SugarORM with PostgreSQL" do
       teams.group_sum_text(:archived, :seats).should eq([{"false", "7"}, {"true", "5"}])
       active = SugarSpec::User.query.where(team: teams.where(archived: false))
       active.sum_text(:score).should eq("1.5")
+    end
+  end
+
+  it "maps a partial unique index's violation to the field, and allows rows outside it" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      SugarSpec::Login.create!(email: "ann@acme.dev")
+      taken = SugarSpec::Login.create(email: "ann@acme.dev")
+      taken.errors.should eq({"email" => ["has already been taken"]})
+      SugarSpec::Login.create!(email: "ann@acme.dev", deleted_at: Time.utc)
+      SugarSpec::Login.create!(email: "ann@acme.dev", deleted_at: Time.utc)
+      SugarSpec::Login.query.count.should eq(3)
     end
   end
 

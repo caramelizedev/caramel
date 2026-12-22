@@ -121,6 +121,12 @@ cases = {
     "compile_index_where_semicolon.cr:7:5",
     "index where: takes one SQL condition without ';', like `where: \"deleted_at IS NULL\"`.",
   ],
+  "compile_index_where_long_table" => [
+    "compile_index_where_long_table.cr:8:5",
+    "A partial index needs a table name of at most 30 bytes, so its name fits PostgreSQL's 63 " \
+    "with `index_<table>_on_` and `_where_<digest>`; 'customer_subscription_line_items' has 32.",
+    "Remediation: shorten the table name, or drop where: from this index.",
+  ],
   "compile_index_unknown_option" => [
     "compile_index_unknown_option.cr:7:5",
     "Unknown index option 'using'.",
