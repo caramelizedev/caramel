@@ -209,6 +209,14 @@ module SugarUnit
     end
   end
 
+  # Its table's name is long enough that its key's name is cut and hashed to fit 63 bytes.
+  struct Chronicle < SugarORM::Schema
+    schema "unit_chronicles_of_the_lending_library_and_its_many_readers" do
+      field id : Int64, primary: true
+      belongs_to team : Team
+    end
+  end
+
   class Badge::Grant < SugarORM::Changeset(Badge)
     param id : UUID
     param label : String

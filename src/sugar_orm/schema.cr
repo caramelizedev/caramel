@@ -769,14 +769,13 @@ module SugarORM
           {% unique_targets << {key: index[:columns].join("_and_"), columns: indexed} %}
         {% end %}
       {% end %}
-      # A name over PostgreSQL's 63 bytes becomes `index_<table>_on_<cut>_<fnv8>`, the
-      # FNV-1a 32-bit hash of the whole name after the column list cut to fit, as
-      # `Catalog.index_name` builds it at run time. A partial index's `_where_<digest>`
+      # An index or key name over PostgreSQL's 63 bytes is cut and ends in `_<fnv8>`, the
+      # FNV-1a 32-bit hash of the whole name, as `Catalog.index_name` and
+      # `Catalog.foreign_key_name` build it at run time. A partial index's `_where_<digest>`
       # follows the cut, as in `Catalog.partial_index_name`.
-      {% fitted = [] of Nil %}
-      {% for index in indexes %}
-        {% name = index[:name] %}
-        {% suffix = index[:suffix] || "" %}
+      {% for entry in indexes + foreign_keys %}
+        {% name = entry[:name] %}
+        {% suffix = entry[:suffix] || "" %}
         {% limit = 63 - suffix.size %}
         {% if name.size > limit %}
           {% hash = 2166136261 %}
@@ -787,10 +786,8 @@ module SugarORM
           {% hex = [28, 24, 20, 16, 12, 8, 4, 0].map { |shift| digits[(hash >> shift) & 15] } %}
           {% name = "#{name[0...(limit - 9)].id}_#{hex.join("").id}" %}
         {% end %}
-        {% fitted << {name: name + suffix, columns: index[:columns], unique: index[:unique],
-                      tenant: index[:tenant], where: index[:where]} %}
+        {% entry[:name] = name + suffix %}
       {% end %}
-      {% indexes = fitted %}
       {% if json_line %}
         {% node = json_line[:node] %}
         {% node_at = "\n  --> #{node.filename.id}:" +

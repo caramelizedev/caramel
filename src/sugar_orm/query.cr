@@ -117,7 +117,7 @@ module SugarORM
     orders : Array(String) = [] of String,
     limit : Int32? = nil,
     offset : Int32? = nil,
-    lock : Bool = false,
+    lock : String? = nil,
     joins : Array(Join) = [] of Join
 
   # Numbers the `?` of each fragment `$1`, `$2`, … in the order the fragments are written.
@@ -191,11 +191,15 @@ module SugarORM
       self.class.new(@clauses.copy_with(offset: count), @preloads)
     end
 
-    # Locks the rows this query returns (`FOR UPDATE`) until the transaction ends. Order the
-    # query (`order_by(:id)`) so competing transactions lock several rows in one order; a
-    # lock does not replace a permission check. Preloaded associations are not locked.
-    def lock : self
-      self.class.new(@clauses.copy_with(lock: true), @preloads)
+    # Locks the rows this query returns until the transaction ends. *strength* is `:update`
+    # (`FOR UPDATE`), `:no_key_update`, which lets another transaction insert a row that
+    # references a locked one, `:share` or `:key_share`. *wait* is `:wait`, `:nowait`, which
+    # raises `SugarORM::LockNotAvailable` at a row another transaction holds, or
+    # `:skip_locked`, which leaves that row out, so workers that claim jobs each get another.
+    # Order the query (`order_by(:id)`) so competing transactions lock several rows in one
+    # order; a lock does not replace a permission check. Preloaded associations are not locked.
+    def lock(strength : Symbol = :update, *, wait : Symbol = :wait) : self
+      self.class.new(@clauses.copy_with(lock: lock_sql(strength, wait)), @preloads)
     end
 
     protected def __sugar_where(conditions : Array(::SugarORM::Condition)) : self
@@ -266,7 +270,7 @@ module SugarORM
       String.build do |io|
         io << "SELECT " << T.__sugar_select_list << " FROM "
         write_source(io, order: true)
-        io << " FOR UPDATE" if @clauses.lock
+        @clauses.lock.try { |lock| io << ' ' << lock }
       end
     end
 
@@ -621,8 +625,8 @@ module SugarORM
       new.offset(count)
     end
 
-    def self.lock
-      new.lock
+    def self.lock(strength : Symbol = :update, *, wait : Symbol = :wait)
+      new.lock(strength, wait: wait)
     end
 
     {% for name in %w[to_a first first! count exists? delete_all] %}
@@ -675,6 +679,29 @@ module SugarORM
       end
     end
 
+    private def lock_sql(strength : Symbol, wait : Symbol) : String
+      clause = case strength
+               when :update        then "FOR UPDATE"
+               when :no_key_update then "FOR NO KEY UPDATE"
+               when :share         then "FOR SHARE"
+               when :key_share     then "FOR KEY SHARE"
+               else
+                 raise ArgumentError.new(
+                   "lock strength must be :update, :no_key_update, :share or :key_share, " \
+                   "not #{strength.inspect}"
+                 )
+               end
+      case wait
+      when :wait        then clause
+      when :nowait      then "#{clause} NOWAIT"
+      when :skip_locked then "#{clause} SKIP LOCKED"
+      else
+        raise ArgumentError.new(
+          "lock wait must be :wait, :nowait or :skip_locked, not #{wait.inspect}"
+        )
+      end
+    end
+
     private def refuse_lock(terminal : String) : Nil
       return unless @clauses.lock
       raise ArgumentError.new("#{terminal} does not lock rows; remove .lock from this query")
@@ -718,7 +745,7 @@ module SugarORM
       return unless @clauses.lock
       return if ::SugarORM::Repo.in_transaction?
       raise ::SugarORM::Error.new(
-        "#{T} query locks its rows (FOR UPDATE), but no transaction is open, " \
+        "#{T} query locks its rows (#{@clauses.lock}), but no transaction is open, " \
         "so the lock would end with the statement.\n" \
         "Remediation: run it inside SugarORM::Repo.transaction { … }."
       )
