@@ -1412,6 +1412,95 @@ describe "SugarORM with PostgreSQL" do
     end
   end
 
+  it "updates every matching row in one statement, and sets updated_at" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      acme = SugarSpec::Team.create!(name: "Acme", billing_email: "pay@acme.test")
+      SugarSpec::Team.create!(name: "Brew", billing_email: "pay@brew.test", archived: true)
+      SugarORM.sql_exec("UPDATE sugar_teams SET updated_at = now() - interval '1 day'")
+      updated = 0_i64
+      statements = SugarSpec.statements do
+        updated = SugarSpec::Team.query.where(archived: false)
+          .update_all(seats: 9, billing_email: nil)
+      end
+      updated.should eq(1)
+      statements.should eq(1)
+      teams = SugarSpec::Team.query.order_by(:name).to_a
+      teams.map { |team| {team.seats, team.billing_email} }
+        .should eq([{9, nil}, {5, "pay@brew.test"}])
+      fresh = SugarSpec::Team.query.where(updated_at: (Time.utc - 1.hour)..).to_a.map(&.id)
+      fresh.should eq([acme.id])
+      SugarSpec::Team.query.where(name: "None").update_all(seats: 1).should eq(0)
+    end
+  end
+
+  it "counts the version up in update_all, so a changeset loaded before it is stale" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      stored = SugarSpec::Sale.create!(tea_id: 1_i64, sold: 1)
+      SugarSpec::Sale.query.where(id: stored.id).update_all(sold: 4).should eq(1)
+      SugarSpec::Sale.query.find!(stored.id).lock_version.should eq(1)
+      late = SugarSpec::Sale::Count.new(stored, sold: 2)
+      SugarORM::Repo.update(late)
+      late.stale?.should be_true
+    end
+  end
+
+  it "sets codec, enum and date fields in update_all, and a nullable one to nil" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      held = SugarSpec::ParcelStatus::OnHold
+      parcel = SugarSpec::Parcel.create!(status: :pending, returned_as: :shipped)
+      SugarSpec::Parcel.query.update_all(status: held, returned_as: nil).should eq(1)
+      stored = SugarSpec::Parcel.query.find!(parcel.id)
+      {stored.status, stored.returned_as}.should eq({held, nil})
+      SugarSpec::Parcel.query.update_all(returned_as: :pending).should eq(1)
+      words = SugarORM.sql("SELECT status, returned_as FROM sugar_parcels",
+        as: {status: String, returned_as: String})
+      words.first.should eq({status: "on_hold", returned_as: "waiting"})
+
+      deadline = SugarSpec::Deadline.create!(due_on: SugarORM::Date.new(2026, 12, 1),
+        done_on: SugarORM::Date.new(2026, 12, 2))
+      later = SugarORM::Date.new(2027, 1, 15)
+      SugarSpec::Deadline.query.update_all(due_on: later, done_on: nil).should eq(1)
+      moved = SugarSpec::Deadline.query.find!(deadline.id)
+      {moved.due_on, moved.done_on}.should eq({later, nil})
+
+      snapshot = SugarSpec::Snapshot.new("first", [] of Hash(String, String))
+      quote = SugarSpec::Quote.create!(rate: SugarSpec::Rate.new("1.5000000000"),
+        fee: SugarSpec::Rate.new("0.2500000000"), snapshot: snapshot)
+      rate = SugarSpec::Rate.new("2.7500000000")
+      SugarSpec::Quote.query.update_all(rate: rate, fee: nil).should eq(1)
+      repriced = SugarSpec::Quote.query.find!(quote.id)
+      {repriced.rate, repriced.fee}.should eq({rate, nil})
+    end
+  end
+
+  it "refuses update_all with no field, a lock, a limit, an offset, an order or a join" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      SugarSpec::Team.create!(name: "Acme")
+      SugarSpec::Team.create!(name: "Brew")
+      teams = SugarSpec::Team.query
+      expect_raises(ArgumentError, "update_all takes at least one field to set") do
+        teams.update_all
+      end
+      expect_raises(ArgumentError, "update_all does not lock rows") do
+        teams.lock.update_all(seats: 1)
+      end
+      expect_raises(ArgumentError, "update_all updates every matching row; remove limit") do
+        teams.limit(1).update_all(seats: 1)
+      end
+      expect_raises(ArgumentError, "update_all updates every matching row; remove limit") do
+        teams.offset(1).update_all(seats: 1)
+      end
+      expect_raises(ArgumentError, "update_all updates rows in no order; remove order_by") do
+        teams.order_by(:name).update_all(seats: 1)
+      end
+      expect_raises(ArgumentError, "update_all updates one table") do
+        SugarSpec::User.query.joins(:team).update_all(email: "x@caramel.dev")
+      end
+      expect_raises(SugarORM::UniqueViolation) { teams.update_all(name: "Same") }
+      teams.order_by(:name).to_a.map(&.name).should eq(["Acme", "Brew"])
+    end
+  end
+
   it "keeps the parents that have, or lack, a child a query matches" do
     SugarSpec.with_tables(owner_url, runtime_url) do
       acme = SugarSpec::Team.create!(name: "Acme")

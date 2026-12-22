@@ -53,6 +53,28 @@ cases = {
     "Overloads are:",
     "name : ::String | Array(::String)",
   ],
+  "compile_update_all_unknown_field" => [
+    "compile_update_all_unknown_field.cr:3:",
+    "no overload matches 'Team::QueryOf(NamedTuple())#update_all', title: String",
+  ],
+  "compile_update_all_key" => [
+    "compile_update_all_key.cr:3:",
+    "no overload matches 'Team::QueryOf(NamedTuple())#update_all', id: Int64",
+  ],
+  "compile_update_all_wrong_type" => [
+    "compile_update_all_wrong_type.cr:3:",
+    "no overload matches 'Team::QueryOf(NamedTuple())#update_all', seats: String",
+    "seats : ::Int32 | ::SugarORM::Unset",
+  ],
+  "compile_update_all_enum_wrong_type" => [
+    "compile_update_all_enum_wrong_type.cr:17:12",
+    "no overload matches 'Page::QueryOf(NamedTuple())#update_all', stage: String",
+    "stage : ::Page::SugarTypeStage | ::SugarORM::Unset",
+  ],
+  "compile_update_all_nil" => [
+    "compile_update_all_nil.cr:3:",
+    "no overload matches 'Team::QueryOf(NamedTuple())#update_all', name: Nil",
+  ],
   "compile_or_other_schema" => [
     "compile_or_other_schema.cr:3:",
     "expected argument #1 to 'Team::QueryOf(NamedTuple())#or' to be " \

@@ -578,6 +578,39 @@ module SugarORM
       ::SugarORM::Repo.exec(sql, binds).rows_affected
     end
 
+    # The UPDATE behind each schema's generated `update_all`: *changes* maps a column to its
+    # encoded value. Each schema checks the names and types at compile time.
+    protected def __sugar_update_all(changes : Hash(String, ::SugarORM::Value)) : Int64
+      refuse_lock("update_all")
+      raise ArgumentError.new("update_all takes at least one field to set") if changes.empty?
+      unless @clauses.joins.empty?
+        raise ArgumentError.new(
+          "update_all updates one table; narrow by a parent query, " \
+          "where(<belongs_to>: parent), instead of joins"
+        )
+      end
+      unless @clauses.limit.nil? && @clauses.offset.nil?
+        raise ArgumentError.new("update_all updates every matching row; remove limit and offset")
+      end
+      unless @clauses.orders.empty?
+        raise ArgumentError.new("update_all updates rows in no order; remove order_by")
+      end
+      # The SET values take the first placeholders, and the filters' binds follow them.
+      args = changes.values
+      assignments = changes.keys.map_with_index { |column, index| %("#{column}" = $#{index + 1}) }
+      numbers = ::SugarORM::PlaceholderCounter.new(args.size)
+      filters = String.build do |io|
+        write_filters(io, order: false, numbered: true, numbers: numbers)
+      end
+      args.concat(binds)
+      if version = T.__sugar_version_column
+        assignments << %("#{version}" = "#{version}" + 1)
+      end
+      assignments << %("updated_at" = CURRENT_TIMESTAMP) if T.__sugar_timestamps?
+      sql = "UPDATE #{T.__sugar_quoted_table} SET #{assignments.join(", ")}#{filters}"
+      ::SugarORM::Repo.exec(sql, args).rows_affected
+    end
+
     def to_a(db : ::SugarORM::Handle)
       ::SugarORM::Repo.using(db) { to_a }
     end
