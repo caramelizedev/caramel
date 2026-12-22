@@ -21,6 +21,16 @@ module SugarORM::Catalog
     "#{name[0, 54]}_#{fnv8(name)}"
   end
 
+  # The name of the foreign key `belongs_to` declares on *column* of *table*:
+  # `fk_<table>_<column>`, or over 63 bytes `fk_<cut>_<fnv8>`, as `index_name` cuts an index's.
+  # The schema macro builds the same name at compile time, so the DDL, the differ and the
+  # changeset that maps a violation agree.
+  def self.foreign_key_name(table : String, column : String) : String
+    name = "fk_#{table}_#{column}"
+    return name if name.bytesize <= 63
+    "#{name[0, 54]}_#{fnv8(name)}"
+  end
+
   # The FNV-1a 32-bit hash of *text*, as eight hex digits.
   def self.fnv8(text : String) : String
     hash = 2166136261_u32

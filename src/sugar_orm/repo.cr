@@ -100,6 +100,14 @@ module SugarORM
       constraint = error.field_message(:constraint_name)
       new(error.message, table, constraint, error)
     end
+
+    # True when the violated key is the one `belongs_to` declares for *column* of *table*,
+    # named as `Catalog.foreign_key_name` names it, or PostgreSQL's default name for a key
+    # that hand-written SQL added.
+    def on?(table : String, column : String) : Bool
+      @table == table &&
+        @constraint.in?(Catalog.foreign_key_name(table, column), "#{table}_#{column}_fkey")
+    end
   end
 
   # A transaction PostgreSQL rolled back because it conflicted with another:
