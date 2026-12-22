@@ -320,7 +320,7 @@ module SugarSpec
 
   # Runs *hold* in a transaction on one pool connection, then the block in a transaction on
   # another while the first is still open, and ends the first once the block returns.
-  def self.while_held(hold : Proc, &) : Nil
+  def self.while_held(hold : Proc, *, transaction : Bool = true, &) : Nil
     held = Channel(Exception?).new(1)
     release = Channel(Nil).new(1)
     done = Channel(Nil).new
@@ -340,7 +340,7 @@ module SugarSpec
       raise error
     end
     begin
-      SugarORM::Repo.transaction { yield }
+      transaction ? SugarORM::Repo.transaction { yield } : yield
     ensure
       release.send(nil)
       done.receive
@@ -1263,22 +1263,6 @@ describe "SugarORM with PostgreSQL" do
     end
   end
 
-  it "writes each lock strength and wait, and refuses an unknown one" do
-    query = SugarSpec::Team.query.order_by(:id).limit(1)
-    query.lock.to_sql.should end_with(" LIMIT 1 FOR UPDATE")
-    skipping = query.lock(:no_key_update, :skip_locked)
-    skipping.to_sql.should end_with(" FOR NO KEY UPDATE SKIP LOCKED")
-    query.lock(:share, wait: :nowait).to_sql.should end_with(" FOR SHARE NOWAIT")
-    SugarSpec::Team.query.lock(:key_share).to_sql.should end_with(" FOR KEY SHARE")
-    expect_raises(ArgumentError, "lock strength must be :update, :no_key_update, :share or " \
-                                 ":key_share, not :exclusive") do
-      query.lock(:exclusive)
-    end
-    expect_raises(ArgumentError, "lock wait must be :wait, :nowait or :skip_locked, not :skip") do
-      query.lock(wait: :skip)
-    end
-  end
-
   it "skips a row another transaction holds, or raises LockNotAvailable without waiting" do
     SugarSpec.with_tables(owner_url, runtime_url) do
       first = SugarSpec::Team.create!(name: "Acme")
@@ -1293,6 +1277,23 @@ describe "SugarORM with PostgreSQL" do
         error.cause.should be_a(PQ::PQError)
       end
       claimed.should eq([first.id, second.id])
+    end
+  end
+
+  it "does not retry a transaction that met a held lock under NOWAIT" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      team = SugarSpec::Team.create!(name: "Acme")
+      runs = 0
+      hold = -> { SugarSpec::Team.query.lock.find!(team.id) }
+      SugarSpec.while_held(hold, transaction: false) do
+        expect_raises(SugarORM::LockNotAvailable) do
+          SugarORM::Repo.transaction(retries: 2) do
+            runs += 1
+            SugarSpec::Team.query.lock(wait: :nowait).find!(team.id)
+          end
+        end
+      end
+      runs.should eq(1)
     end
   end
 

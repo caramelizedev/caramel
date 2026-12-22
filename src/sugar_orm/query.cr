@@ -198,7 +198,7 @@ module SugarORM
     # `:skip_locked`, which leaves that row out, so workers that claim jobs each get another.
     # Order the query (`order_by(:id)`) so competing transactions lock several rows in one
     # order; a lock does not replace a permission check. Preloaded associations are not locked.
-    def lock(strength : Symbol = :update, wait : Symbol = :wait) : self
+    def lock(strength : Symbol = :update, *, wait : Symbol = :wait) : self
       self.class.new(@clauses.copy_with(lock: lock_sql(strength, wait)), @preloads)
     end
 
@@ -625,8 +625,8 @@ module SugarORM
       new.offset(count)
     end
 
-    def self.lock(strength : Symbol = :update, wait : Symbol = :wait)
-      new.lock(strength, wait)
+    def self.lock(strength : Symbol = :update, *, wait : Symbol = :wait)
+      new.lock(strength, wait: wait)
     end
 
     {% for name in %w[to_a first first! count exists? delete_all] %}
@@ -679,19 +679,26 @@ module SugarORM
       end
     end
 
-    LOCK_STRENGTHS = {update: "FOR UPDATE", no_key_update: "FOR NO KEY UPDATE",
-                      share: "FOR SHARE", key_share: "FOR KEY SHARE"}
-    LOCK_WAITS = {wait: "", nowait: " NOWAIT", skip_locked: " SKIP LOCKED"}
-
     private def lock_sql(strength : Symbol, wait : Symbol) : String
-      clause = LOCK_STRENGTHS.fetch(strength) do
+      clause = case strength
+               when :update        then "FOR UPDATE"
+               when :no_key_update then "FOR NO KEY UPDATE"
+               when :share         then "FOR SHARE"
+               when :key_share     then "FOR KEY SHARE"
+               else
+                 raise ArgumentError.new(
+                   "lock strength must be :update, :no_key_update, :share or :key_share, " \
+                   "not #{strength.inspect}"
+                 )
+               end
+      case wait
+      when :wait        then clause
+      when :nowait      then "#{clause} NOWAIT"
+      when :skip_locked then "#{clause} SKIP LOCKED"
+      else
         raise ArgumentError.new(
-          "lock strength must be :update, :no_key_update, :share or :key_share, " \
-          "not #{strength.inspect}")
-      end
-      clause + LOCK_WAITS.fetch(wait) do
-        raise ArgumentError.new(
-          "lock wait must be :wait, :nowait or :skip_locked, not #{wait.inspect}")
+          "lock wait must be :wait, :nowait or :skip_locked, not #{wait.inspect}"
+        )
       end
     end
 

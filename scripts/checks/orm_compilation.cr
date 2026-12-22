@@ -270,6 +270,10 @@ cases = {
     "Counter already has the version field 'lock_version'.",
     "Remediation: keep a single `version: true` field.",
   ],
+  "compile_lock_positional_wait" => [
+    "compile_lock_positional_wait.cr:3:12",
+    "wrong number of arguments for 'Team::QueryOf(NamedTuple())#lock' (given 2, expected 0..1)",
+  ],
   "compile_upsert_shape" => [
     "compile_upsert_shape.cr:5:",
     "upsert expects `upsert on: :column`, or `upsert on: [:a, :b]` " \
