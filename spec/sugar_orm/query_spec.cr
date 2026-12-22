@@ -152,6 +152,24 @@ describe SugarORM::Query do
     SugarUnit::Team.query.lock.to_sql.should eq("#{SELECT} FOR UPDATE")
   end
 
+  it "writes each lock strength and wait, and refuses an unknown one" do
+    query = SugarUnit::Team.query.order_by(:id).limit(1)
+    query.lock.to_sql.should end_with(" LIMIT 1 FOR UPDATE")
+    skipping = query.lock(:no_key_update, wait: :skip_locked)
+    skipping.to_sql.should end_with(" FOR NO KEY UPDATE SKIP LOCKED")
+    query.lock(:share, wait: :nowait).to_sql.should end_with(" FOR SHARE NOWAIT")
+    SugarUnit::Team.query.lock(:key_share).to_sql.should end_with(" FOR KEY SHARE")
+    claimed = SugarUnit::Team::Query.lock(wait: :skip_locked)
+    claimed.to_sql.should end_with(" FOR UPDATE SKIP LOCKED")
+    expect_raises(ArgumentError, "lock strength must be :update, :no_key_update, :share or " \
+                                 ":key_share, not :exclusive") do
+      query.lock(:exclusive)
+    end
+    expect_raises(ArgumentError, "lock wait must be :wait, :nowait or :skip_locked, not :skip") do
+      query.lock(wait: :skip)
+    end
+  end
+
   it "refuses to count, test or delete through a lock" do
     locked = SugarUnit::Team.query.lock
     expect_raises(ArgumentError, "count does not lock rows; remove .lock from this query") do

@@ -100,6 +100,14 @@ module SugarORM
       constraint = error.field_message(:constraint_name)
       new(error.message, table, constraint, error)
     end
+
+    # True when the violated key is the one `belongs_to` declares for *column* of *table*,
+    # named as `Catalog.foreign_key_name` names it, or PostgreSQL's default name for a key
+    # that hand-written SQL added.
+    def on?(table : String, column : String) : Bool
+      @table == table &&
+        @constraint.in?(Catalog.foreign_key_name(table, column), "#{table}_#{column}_fkey")
+    end
   end
 
   # A transaction PostgreSQL rolled back because it conflicted with another:
@@ -116,6 +124,15 @@ module SugarORM
 
   # PostgreSQL SQLSTATE 40P01: this transaction was the deadlock's victim.
   class DeadlockDetected < TransactionConflict
+    def self.from(error : PQ::PQError) : self
+      new(error.message, error)
+    end
+  end
+
+  # PostgreSQL SQLSTATE 55P03: a lock was not free, under `lock(wait: :nowait)` or a
+  # `lock_timeout`. Retrying the transaction at once would meet the same lock, so
+  # `Repo.transaction(retries:)` does not.
+  class LockNotAvailable < Error
     def self.from(error : PQ::PQError) : self
       new(error.message, error)
     end
@@ -390,6 +407,7 @@ module SugarORM
       when "23514" then CheckViolation.from(error)
       when "40001" then SerializationFailure.from(error)
       when "40P01" then DeadlockDetected.from(error)
+      when "55P03" then LockNotAvailable.from(error)
       else              error
       end
     end

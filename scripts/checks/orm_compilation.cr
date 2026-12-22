@@ -278,6 +278,30 @@ cases = {
     "Counter already has the version field 'lock_version'.",
     "Remediation: keep a single `version: true` field.",
   ],
+  "compile_lock_positional_wait" => [
+    "compile_lock_positional_wait.cr:3:12",
+    "wrong number of arguments for 'Team::QueryOf(NamedTuple())#lock' (given 2, expected 0..1)",
+  ],
+  "compile_foreign_key_constraint_not_reference" => [
+    "compile_foreign_key_constraint_not_reference.cr:8:31",
+    "expected argument #1 to 'User::Signup#foreign_key_constraint' to match a member of " \
+    "enum User::Signup::BelongsToParam.",
+    "Options are: :team_id",
+  ],
+  "compile_foreign_key_constraint_not_param" => [
+    "compile_foreign_key_constraint_not_param.cr:15:31",
+    "expected argument #1 to 'Seat::Assign#foreign_key_constraint' to match a member of " \
+    "enum Seat::Assign::BelongsToParam.",
+    "Options are: :team_id",
+  ],
+  "compile_foreign_key_constraint_no_reference" => [
+    "compile_foreign_key_constraint_no_reference.cr:7:8",
+    "undefined method 'foreign_key_constraint' for User::Rename",
+  ],
+  "compile_foreign_key_constraint_no_message" => [
+    "compile_foreign_key_constraint_no_message.cr:8:8",
+    "wrong number of arguments for 'User::Signup#foreign_key_constraint' (given 1, expected 2)",
+  ],
   "compile_upsert_shape" => [
     "compile_upsert_shape.cr:5:",
     "upsert expects `upsert on: :column`, or `upsert on: [:a, :b]` " \

@@ -49,6 +49,10 @@ module SugarORM
       "has already been taken"
     end
 
+    def reference_missing : String
+      "does not exist"
+    end
+
     def key_kept : String
       "cannot be changed"
     end

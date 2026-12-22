@@ -27,6 +27,7 @@ module Caramel::Frappe
       schema field timestamps belongs_to has_many has_one index drop_column scope
       query with create update delete db from_row to_json record
       param changes errors valid saved insert validate add_error error_messages unique_constraint
+      foreign_key_constraint
       values contract route_error to_mrdp parse
       initialize class self nil true false end def module require
       property getter setter abstract private protected macro
