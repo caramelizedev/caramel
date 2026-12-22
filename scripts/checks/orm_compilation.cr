@@ -35,11 +35,45 @@ cases = {
     "Team::QueryOf::PreloadOwner, Team::QueryOf::PreloadProfile " \
     "or Team::QueryOf::PreloadUsers, not Symbol",
   ],
+  "compile_preload_parent_query" => [
+    "compile_preload_parent_query.cr:3:",
+    "to be Team::QueryOf::PreloadProfile or Team::QueryOf::PreloadUsers, not Symbol",
+  ],
+  "compile_preload_query_wrong_schema" => [
+    "compile_preload_query_wrong_schema.cr:3:",
+    "preload(association : PreloadUsers, query : ::SugarORM::Query(User, NamedTuple()))",
+  ],
+  "compile_preload_query_preloaded" => [
+    "compile_preload_query_preloaded.cr:3:",
+    "preload(association : PreloadUsers, query : ::SugarORM::Query(User, NamedTuple()))",
+  ],
   "compile_unknown_where_field" => [
     "compile_unknown_where_field.cr:3:",
     "no parameter named 'title'",
     "Overloads are:",
     "name : ::String | Array(::String)",
+  ],
+  "compile_update_all_unknown_field" => [
+    "compile_update_all_unknown_field.cr:3:",
+    "no overload matches 'Team::QueryOf(NamedTuple())#update_all', title: String",
+  ],
+  "compile_update_all_key" => [
+    "compile_update_all_key.cr:3:",
+    "no overload matches 'Team::QueryOf(NamedTuple())#update_all', id: Int64",
+  ],
+  "compile_update_all_wrong_type" => [
+    "compile_update_all_wrong_type.cr:3:",
+    "no overload matches 'Team::QueryOf(NamedTuple())#update_all', seats: String",
+    "seats : ::Int32 | ::SugarORM::Unset",
+  ],
+  "compile_update_all_enum_wrong_type" => [
+    "compile_update_all_enum_wrong_type.cr:17:12",
+    "no overload matches 'Page::QueryOf(NamedTuple())#update_all', stage: String",
+    "stage : ::Page::SugarTypeStage | ::SugarORM::Unset",
+  ],
+  "compile_update_all_nil" => [
+    "compile_update_all_nil.cr:3:",
+    "no overload matches 'Team::QueryOf(NamedTuple())#update_all', name: Nil",
   ],
   "compile_or_other_schema" => [
     "compile_or_other_schema.cr:3:",
@@ -84,6 +118,15 @@ cases = {
   "compile_where_parent_wrong_schema" => [
     "compile_where_parent_wrong_schema.cr:3:",
     "owner: Team::QueryOf(NamedTuple())",
+  ],
+  "compile_where_child_wrong_schema" => [
+    "compile_where_child_wrong_schema.cr:3:",
+    "users: Profile::QueryOf(NamedTuple())",
+  ],
+  "compile_where_child_preloaded" => [
+    "compile_where_child_preloaded.cr:3:12",
+    "users: User::QueryOf(NamedTuple(team: SugarORM::BelongsTo(User, Team, Team, Int64)))",
+    "users : ::SugarORM::Query(User, ::NamedTuple())",
   ],
   "compile_unknown_order" => [
     "compile_unknown_order.cr:3:44",

@@ -1517,10 +1517,18 @@ module SugarORM
              "#{association[:name].id} : #{subquery.id} | ::SugarORM::Not(#{subquery.id}) | " +
                "#{unset.id}"
            end %}
-        {% signature = (signature + parent_params).join(", ") %}
-        {% where_forwarded = (columns.map(&.[:name]) + parents.map(&.[:name])).map do |name|
-             "#{name.id}: #{name.id}"
+        {% children = associations.select { |association| association[:kind] != "belongs_to" } %}
+        # A child query brings only its conditions, so a preload on it fails compilation.
+        {% child_params = children.map do |association|
+             query = "::SugarORM::Query(#{association[:target]}, ::NamedTuple())"
+             subquery = "::SugarORM::Subquery(#{association[:target]})"
+             unset = "::SugarORM::Unset = ::SugarORM::UNSET"
+             "#{association[:name].id} : #{query.id} | ::SugarORM::Not(#{subquery.id}) | " +
+               "#{unset.id}"
            end %}
+        {% signature = (signature + parent_params + child_params).join(", ") %}
+        {% where_names = columns.map(&.[:name]) + (parents + children).map(&.[:name]) %}
+        {% where_forwarded = where_names.map { |name| "#{name.id}: #{name.id}" } %}
 
         # Keyword conditions, checked against the columns at compile time: a
         # value, an Array (= ANY), a Range, or the literal `nil` (IS NULL). A
@@ -1563,6 +1571,13 @@ module SugarORM
               )
             end
           {% end %}
+          {% for association in children %}
+            unless {{ association[:name].id }}.is_a?(::SugarORM::Unset)
+              __sugar_conditions << ::SugarORM::WhereWords.children(
+                {{ association[:key] }}, ::{{ @type }}, {{ association[:name].id }}
+              )
+            end
+          {% end %}
           {% if nullable.empty? %}
             __sugar_where(__sugar_conditions)
           {% else %}
@@ -1575,6 +1590,43 @@ module SugarORM
         def self.where(*, {{ signature.id }})
           new.where({{ where_forwarded.join(", ").id }})
         end
+
+        {% settable = columns.reject do |column|
+             column[:system] || versions.includes?(column[:name])
+           end %}
+        {% unless settable.empty? %}
+          {% update_signature = settable.map do |column|
+               type = column[:type]
+               if column[:codec]
+                 sugar = "::#{@type}::SugarType#{column[:name].camelcase.id}"
+                 type = column[:nullable] ? "#{sugar.id} | ::Nil" : sugar
+               end
+               "#{column[:name].id} : #{type.id} | ::SugarORM::Unset = ::SugarORM::UNSET"
+             end.join(", ") %}
+          {% update_forwarded = settable.map do |column|
+               "#{column[:name].id}: #{column[:name].id}"
+             end %}
+
+          # Sets the named fields on every matching row in one UPDATE and returns how many
+          # rows it changed. The fields are checked against the columns at compile time; a
+          # key, a tenant column, a version or a timestamp is not one of them. The version
+          # counts up and `updated_at` is set, as an update's are. No changeset runs, so no
+          # validation does: the database's constraints still raise.
+          def update_all(*, {{ update_signature.id }}) : ::Int64
+            __sugar_changes = {} of ::String => ::SugarORM::Value
+            {% for column in settable %}
+              unless {{ column[:name].id }}.is_a?(::SugarORM::Unset)
+                __sugar_changes[{{ column[:name] }}] =
+                  ::{{ @type }}.__sugar_encode_{{ column[:name].id }}({{ column[:name].id }})
+              end
+            {% end %}
+            __sugar_update_all(__sugar_changes)
+          end
+
+          def update_all(db : ::SugarORM::Handle, *, {{ update_signature.id }}) : ::Int64
+            ::SugarORM::Repo.using(db) { update_all({{ update_forwarded.join(", ").id }}) }
+          end
+        {% end %}
 
         {% unless nullable.empty? %}
           {% guarded = nullable.map_with_index do |column, index|
@@ -1644,6 +1696,23 @@ module SugarORM
           def self.preload(association : Preload{{ camel.id }})
             new.preload(association)
           end
+
+          {% if association[:kind] != "belongs_to" %}
+            {% scoped = association[:kind] == "has_many" ? "HasMany" : "HasOne" %}
+            # Preloads only the {{ preloaded }} rows *query* keeps, in its order: its
+            # conditions and orders join the one statement the preload runs.
+            def preload(association : Preload{{ camel.id }},
+                        query : ::SugarORM::Query({{ preloaded }}, NamedTuple()))
+              loader = ::SugarORM::{{ scoped.id }}({{ model.id }}, {{ preloaded }},
+                {{ model.id }}::PrimaryKey).new({{ foreign_key }}, query.__sugar_preload_scope)
+              QueryOf.new(@clauses, @preloads.merge({{ association[:name].id }}: loader))
+            end
+
+            def self.preload(association : Preload{{ camel.id }},
+                             query : ::SugarORM::Query({{ preloaded }}, NamedTuple()))
+              new.preload(association, query)
+            end
+          {% end %}
 
           {% if association[:kind] == "belongs_to" %}
             # An INNER JOIN with the rows of {{ preloaded }} that *parent* matches (every row

@@ -34,7 +34,16 @@ module SugarSpec
       field score : Float64?
       belongs_to team : Team
       timestamps
+      has_many notes : Note
       index :email, unique: true
+    end
+  end
+
+  struct Note < SugarORM::Schema
+    schema "sugar_notes" do
+      field id : Int64, primary: true
+      field body : String
+      belongs_to user : User
     end
   end
 
@@ -52,6 +61,7 @@ module SugarSpec
       field id : Int64, primary: true
       field name : String
       belongs_to parent : Category?
+      has_many children : Category, foreign_key: :parent_id
     end
   end
 
@@ -167,6 +177,7 @@ module SugarSpec
   end
 
   alias Preloads = NamedTuple(users: Array(User), owner: User?, profile: Profile?)
+  alias ScopedPreloads = NamedTuple(users: Array(User), profile: Profile?)
 
   class Team::UpdateChangeset < SugarORM::Changeset(Team)
     param seats : Int32
@@ -258,6 +269,7 @@ module SugarSpec
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Parcel.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Sale.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Category.__sugar_table))
+      owner.exec(SugarORM::DDL.create_table(SugarSpec::Note.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Login.__sugar_table))
       SugarSpec::Login.__sugar_table.indexes.each do |index|
         owner.exec(SugarORM::DDL.render(SugarORM::Differ::AddIndex.new("sugar_logins", index,
@@ -268,18 +280,19 @@ module SugarSpec
         owner.exec(SugarORM::DDL.render(add))
       end
       tables = "sugar_teams, sugar_users, sugar_profiles, sugar_quotes, sugar_shelves, " \
-               "sugar_sales, sugar_deadlines, sugar_parcels, sugar_categories, sugar_logins"
+               "sugar_sales, sugar_deadlines, sugar_parcels, sugar_categories, sugar_notes, " \
+               "sugar_logins"
       sequences = "sugar_teams_id_seq, sugar_users_id_seq, sugar_profiles_id_seq, " \
                   "sugar_quotes_id_seq, sugar_shelves_id_seq, sugar_sales_id_seq, " \
                   "sugar_deadlines_id_seq, sugar_parcels_id_seq, sugar_categories_id_seq, " \
-                  "sugar_logins_id_seq"
+                  "sugar_notes_id_seq, sugar_logins_id_seq"
       owner.exec("GRANT SELECT, INSERT, UPDATE, DELETE ON #{tables} TO caramel_model_spec")
       owner.exec("GRANT USAGE, SELECT ON SEQUENCE #{sequences} TO caramel_model_spec")
       yield owner, runtime
     ensure
-      owner.exec("DROP TABLE IF EXISTS sugar_logins, sugar_categories, sugar_parcels, " \
-                 "sugar_deadlines, sugar_sales, sugar_shelves, sugar_quotes, sugar_profiles, " \
-                 "sugar_users, sugar_teams")
+      owner.exec("DROP TABLE IF EXISTS sugar_logins, sugar_notes, sugar_categories, " \
+                 "sugar_parcels, sugar_deadlines, sugar_sales, sugar_shelves, sugar_quotes, " \
+                 "sugar_profiles, sugar_users, sugar_teams")
       runtime.close
       owner.close
     end
@@ -646,6 +659,35 @@ describe "SugarORM with PostgreSQL" do
       found = SugarSpec::Team.query.preload(:users).find!(beta.id)
       found.users.map(&.id).should eq([cy.id])
       SugarSpec::Team.query.preload(:users).find(solo.id + 1000).should be_nil
+    end
+  end
+
+  it "preloads only the children a query keeps, in its order, in one statement" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      acme = SugarSpec::Team.create!(name: "Acme")
+      beta = SugarSpec::Team.create!(name: "Beta")
+      SugarSpec::User.create!(email: "ann@acme.dev", team_id: acme.id)
+      SugarSpec::User.create!(email: "bob@acme.dev", team_id: acme.id)
+      SugarSpec::User.create!(email: "cy@acme.dev", team_id: acme.id)
+      SugarSpec::User.create!(email: "di@beta.dev", team_id: beta.id)
+      %w[Acme-old Acme-new].each { |bio| SugarSpec::Profile.create!(bio: bio, team_id: acme.id) }
+      picked = SugarSpec::User.query.where("email LIKE ?", "%acme%")
+        .where(email: not("cy@acme.dev")).order_by(:email, :desc)
+      latest = SugarSpec::Profile.query.order_by(:id, :desc)
+      teams = SugarSpec::Team.query.order_by(:name)
+      loaded = [] of SugarORM::Loaded(SugarSpec::Team, SugarSpec::ScopedPreloads)
+      SugarSpec.statements do
+        loaded = teams.where("seats > ?", 0).preload(:users, picked).preload(:profile, latest).to_a
+      end.should eq(3)
+      loaded.map(&.users.map(&.email)).should eq([["bob@acme.dev", "ann@acme.dev"], [] of String])
+      loaded.map(&.profile.try(&.bio)).should eq(["Acme-new", nil])
+      everyone = teams.preload(:users, SugarSpec::User.query.order_by(:email, :desc))
+      everyone.find!(acme.id).users.map(&.email)
+        .should eq(["cy@acme.dev", "bob@acme.dev", "ann@acme.dev"])
+      older = SugarSpec::Profile.query.where(bio: "Acme-old").order_by(:id, :desc)
+      teams.preload(:profile, older).to_a.map(&.profile.try(&.bio)).should eq(["Acme-old", nil])
+      none = SugarSpec::Profile.query.where(bio: "Acme-lost")
+      teams.preload(:profile, none).to_a.map(&.profile).should eq([nil, nil])
     end
   end
 
@@ -1394,6 +1436,153 @@ describe "SugarORM with PostgreSQL" do
       second = -> { seen << SugarSpec::Team.query.lock.find!(team.id).seats }
       SugarSpec.contend(owner, first, second, rollback: true)
       seen.should eq([5])
+    end
+  end
+
+  it "updates every matching row in one statement, and sets updated_at" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      acme = SugarSpec::Team.create!(name: "Acme", billing_email: "pay@acme.test")
+      SugarSpec::Team.create!(name: "Brew", billing_email: "pay@brew.test", archived: true)
+      SugarORM.sql_exec("UPDATE sugar_teams SET updated_at = now() - interval '1 day'")
+      updated = 0_i64
+      statements = SugarSpec.statements do
+        updated = SugarSpec::Team.query.where(archived: false)
+          .update_all(seats: 9, billing_email: nil)
+      end
+      updated.should eq(1)
+      statements.should eq(1)
+      teams = SugarSpec::Team.query.order_by(:name).to_a
+      teams.map { |team| {team.seats, team.billing_email} }
+        .should eq([{9, nil}, {5, "pay@brew.test"}])
+      fresh = SugarSpec::Team.query.where(updated_at: (Time.utc - 1.hour)..).to_a.map(&.id)
+      fresh.should eq([acme.id])
+      SugarSpec::Team.query.where(name: "None").update_all(seats: 1).should eq(0)
+    end
+  end
+
+  it "counts the version up in update_all, so a changeset loaded before it is stale" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      stored = SugarSpec::Sale.create!(tea_id: 1_i64, sold: 1)
+      SugarSpec::Sale.query.where(id: stored.id).update_all(sold: 4).should eq(1)
+      SugarSpec::Sale.query.find!(stored.id).lock_version.should eq(1)
+      late = SugarSpec::Sale::Count.new(stored, sold: 2)
+      SugarORM::Repo.update(late)
+      late.stale?.should be_true
+    end
+  end
+
+  it "sets codec, enum and date fields in update_all, and a nullable one to nil" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      held = SugarSpec::ParcelStatus::OnHold
+      parcel = SugarSpec::Parcel.create!(status: :pending, returned_as: :shipped)
+      SugarSpec::Parcel.query.update_all(status: held, returned_as: nil).should eq(1)
+      stored = SugarSpec::Parcel.query.find!(parcel.id)
+      {stored.status, stored.returned_as}.should eq({held, nil})
+      SugarSpec::Parcel.query.update_all(returned_as: :pending).should eq(1)
+      words = SugarORM.sql("SELECT status, returned_as FROM sugar_parcels",
+        as: {status: String, returned_as: String})
+      words.first.should eq({status: "on_hold", returned_as: "waiting"})
+
+      deadline = SugarSpec::Deadline.create!(due_on: SugarORM::Date.new(2026, 12, 1),
+        done_on: SugarORM::Date.new(2026, 12, 2))
+      later = SugarORM::Date.new(2027, 1, 15)
+      SugarSpec::Deadline.query.update_all(due_on: later, done_on: nil).should eq(1)
+      moved = SugarSpec::Deadline.query.find!(deadline.id)
+      {moved.due_on, moved.done_on}.should eq({later, nil})
+
+      snapshot = SugarSpec::Snapshot.new("first", [] of Hash(String, String))
+      quote = SugarSpec::Quote.create!(rate: SugarSpec::Rate.new("1.5000000000"),
+        fee: SugarSpec::Rate.new("0.2500000000"), snapshot: snapshot)
+      rate = SugarSpec::Rate.new("2.7500000000")
+      SugarSpec::Quote.query.update_all(rate: rate, fee: nil).should eq(1)
+      repriced = SugarSpec::Quote.query.find!(quote.id)
+      {repriced.rate, repriced.fee}.should eq({rate, nil})
+    end
+  end
+
+  it "refuses update_all with no field, a lock, a limit, an offset, an order or a join" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      SugarSpec::Team.create!(name: "Acme")
+      SugarSpec::Team.create!(name: "Brew")
+      teams = SugarSpec::Team.query
+      expect_raises(ArgumentError, "update_all takes at least one field to set") do
+        teams.update_all
+      end
+      expect_raises(ArgumentError, "update_all does not lock rows") do
+        teams.lock.update_all(seats: 1)
+      end
+      expect_raises(ArgumentError, "update_all updates every matching row; remove limit") do
+        teams.limit(1).update_all(seats: 1)
+      end
+      expect_raises(ArgumentError, "update_all updates every matching row; remove limit") do
+        teams.offset(1).update_all(seats: 1)
+      end
+      expect_raises(ArgumentError, "update_all updates rows in no order; remove order_by") do
+        teams.order_by(:name).update_all(seats: 1)
+      end
+      expect_raises(ArgumentError, "update_all updates one table") do
+        SugarSpec::User.query.joins(:team).update_all(email: "x@caramel.dev")
+      end
+      expect_raises(SugarORM::UniqueViolation) { teams.update_all(name: "Same") }
+      teams.order_by(:name).to_a.map(&.name).should eq(["Acme", "Brew"])
+    end
+  end
+
+  it "keeps the parents that have, or lack, a child a query matches" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      acme = SugarSpec::Team.create!(name: "Acme")
+      brew = SugarSpec::Team.create!(name: "Brew")
+      SugarSpec::Team.create!(name: "Cask")
+      SugarSpec::User.create!(email: "ann@acme.test", team_id: acme.id)
+      SugarSpec::User.create!(email: "bo@brew.test", team_id: brew.id)
+      SugarSpec::Profile.create!(bio: "Roasters", team_id: brew.id)
+      teams = SugarSpec::Team.query.order_by(:name)
+      names = ->(query : SugarSpec::Team::QueryOf(NamedTuple())) { query.to_a.map(&.name) }
+      names.call(teams.where(users: SugarSpec::User.query)).should eq(["Acme", "Brew"])
+      names.call(teams.where(users: not(SugarSpec::User.query))).should eq(["Cask"])
+      acme_users = SugarSpec::User.query.where(email: "ann@acme.test")
+      names.call(teams.where(users: acme_users)).should eq(["Acme"])
+      names.call(teams.where(users: not(acme_users), profile: SugarSpec::Profile.query))
+        .should eq(["Brew"])
+      names.call(teams.where(users: acme_users).rest).should eq(["Brew", "Cask"])
+      sql = teams.where(seats: 5, users: acme_users).to_sql
+      sql.should contain(%("seats" = $1 AND EXISTS \(SELECT 1 FROM "sugar_users" WHERE ))
+      sql.should contain(%("sugar_users"."team_id" = "sugar_teams"."id" AND "email" = $2\)))
+      statements = SugarSpec.statements { teams.where(users: acme_users).to_a }
+      statements.should eq(1)
+    end
+  end
+
+  it "nests child queries to any depth, through other schemas and through its own" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      acme = SugarSpec::Team.create!(name: "Acme")
+      brew = SugarSpec::Team.create!(name: "Brew")
+      ann = SugarSpec::User.create!(email: "ann@acme.test", team_id: acme.id)
+      SugarSpec::User.create!(email: "bo@brew.test", team_id: brew.id)
+      SugarSpec::Note.create!(body: "Roast on Friday", user_id: ann.id)
+      friday = SugarSpec::Note.query.where(body: "Roast on Friday")
+      noted = SugarSpec::User.query.where(notes: friday)
+      SugarSpec::Team.query.where(users: noted).to_a.map(&.name).should eq(["Acme"])
+      silent = SugarSpec::User.query.where(notes: not(SugarSpec::Note.query))
+      SugarSpec::Team.query.where(users: silent).to_a.map(&.name).should eq(["Brew"])
+
+      tea = SugarSpec::Category.create!(name: "Tea")
+      green = SugarSpec::Category.create!(name: "Green", parent_id: tea.id)
+      SugarSpec::Category.create!(name: "Sencha", parent_id: green.id)
+      SugarSpec::Category.create!(name: "Coffee")
+      categories = SugarSpec::Category.query.order_by(:name)
+      parents = categories.where(children: SugarSpec::Category.query)
+      parents.to_a.map(&.name).should eq(["Green", "Tea"])
+      parents.to_sql.should contain(%(FROM "sugar_categories" AS "sugar_child" WHERE ))
+      leaves = categories.where(children: not(SugarSpec::Category.query))
+      leaves.to_a.map(&.name).should eq(["Coffee", "Sencha"])
+      grandparents = categories.where(children: SugarSpec::Category.query.where(
+        children: SugarSpec::Category.query))
+      grandparents.to_a.map(&.name).should eq(["Tea"])
+      grandparents.to_sql.should contain(%("sugar_child"."parent_id" = "sugar_child_1"."id"))
+      named = categories.where(children: SugarSpec::Category.query.where(
+        children: SugarSpec::Category.query.where(name: "Sencha")))
+      named.to_a.map(&.name).should eq(["Tea"])
     end
   end
 

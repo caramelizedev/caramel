@@ -94,6 +94,8 @@ module SugarORM
   # A query some other query can restrict its rows by: `T` is the schema whose keys it yields.
   abstract struct Subquery(T)
     abstract def __sugar_in_condition(column : String) : ::SugarORM::Condition
+    abstract def __sugar_exists_condition(key : String, owner : String,
+                                          owner_key : String) : ::SugarORM::Condition
   end
 
   # ` AND "<tenant column>" = $n`, with the tenant appended to *args*, when
@@ -122,8 +124,9 @@ module SugarORM
 
   # Numbers the `?` of each fragment `$1`, `$2`, … in the order the fragments are written.
   class PlaceholderCounter
-    def initialize
-      @count = 0
+    # *taken* placeholders already stand before the first fragment.
+    def initialize(taken : Int32 = 0)
+      @count = taken
     end
 
     def number(sql : String) : String
@@ -462,6 +465,57 @@ module SugarORM
       ::SugarORM::Condition.new(sql, predicates.flat_map(&.values))
     end
 
+    # The conditions and orders a preload of `T` rows adds to its own statement; public for
+    # that call only. A limit or an offset would apply to every owner's rows together.
+    def __sugar_preload_scope : ::SugarORM::PreloadScope
+      refuse_lock("a preload's query")
+      unless @clauses.joins.empty? && @clauses.limit.nil? && @clauses.offset.nil?
+        raise ArgumentError.new(
+          "preload takes a query without joins, limit or offset; " \
+          "a limit would count every owner's rows together"
+        )
+      end
+      ::SugarORM::PreloadScope.new(@clauses.conditions, @clauses.orders)
+    end
+
+    # The condition keyword `where` adds for a has_many or has_one child query; public for that
+    # call only. The child's own conditions and tenant go inside the EXISTS, which names the
+    # child's table, so a child query that itself narrows by its children nests to any depth.
+    # A child of the owner's own schema takes an alias no nested condition uses, so *owner*
+    # still names the outer row, and its nested conditions name the alias for its rows.
+    def __sugar_exists_condition(key : String, owner : String,
+                                 owner_key : String) : ::SugarORM::Condition
+      refuse_lock("a child query in where")
+      unless @clauses.joins.empty? && @clauses.limit.nil? && @clauses.offset.nil?
+        raise ArgumentError.new("where takes a child query without joins, limit or offset")
+      end
+      raise ArgumentError.new("where takes a child query without preloads") unless @preloads.empty?
+      predicates = conditions
+      table = child = T.__sugar_quoted_table
+      if table == owner
+        child = child_alias(predicates)
+        predicates = predicates.map do |predicate|
+          predicate.copy_with(sql: predicate.sql.gsub("#{table}.", "#{child}."))
+        end
+        table = "#{table} AS #{child}"
+      end
+      link = %(#{child}."#{key}" = #{owner}."#{owner_key}")
+      filters = ([link] + predicates.map(&.sql)).join(" AND ")
+      ::SugarORM::Condition.new("EXISTS (SELECT 1 FROM #{table} WHERE #{filters})",
+        predicates.flat_map(&.values))
+    end
+
+    # `"sugar_child"`, or `"sugar_child_<n>"` when a nested condition already uses that.
+    private def child_alias(predicates : Array(::SugarORM::Condition)) : String
+      name = %("sugar_child")
+      count = 0
+      while predicates.any?(&.sql.includes?(name))
+        count += 1
+        name = %("sugar_child_#{count}")
+      end
+      name
+    end
+
     # The join `joins` adds to a query over another schema; public for that call only. The
     # parent's rows become a derived table whose columns are prefixed `sugar_<name>__`, so
     # the base query's unqualified columns stay unambiguous.
@@ -522,6 +576,39 @@ module SugarORM
               "DELETE FROM #{source(order: false)}"
             end
       ::SugarORM::Repo.exec(sql, binds).rows_affected
+    end
+
+    # The UPDATE behind each schema's generated `update_all`: *changes* maps a column to its
+    # encoded value. Each schema checks the names and types at compile time.
+    protected def __sugar_update_all(changes : Hash(String, ::SugarORM::Value)) : Int64
+      refuse_lock("update_all")
+      raise ArgumentError.new("update_all takes at least one field to set") if changes.empty?
+      unless @clauses.joins.empty?
+        raise ArgumentError.new(
+          "update_all updates one table; narrow by a parent query, " \
+          "where(<belongs_to>: parent), instead of joins"
+        )
+      end
+      unless @clauses.limit.nil? && @clauses.offset.nil?
+        raise ArgumentError.new("update_all updates every matching row; remove limit and offset")
+      end
+      unless @clauses.orders.empty?
+        raise ArgumentError.new("update_all updates rows in no order; remove order_by")
+      end
+      # The SET values take the first placeholders, and the filters' binds follow them.
+      args = changes.values
+      assignments = changes.keys.map_with_index { |column, index| %("#{column}" = $#{index + 1}) }
+      numbers = ::SugarORM::PlaceholderCounter.new(args.size)
+      filters = String.build do |io|
+        write_filters(io, order: false, numbered: true, numbers: numbers)
+      end
+      args.concat(binds)
+      if version = T.__sugar_version_column
+        assignments << %("#{version}" = "#{version}" + 1)
+      end
+      assignments << %("updated_at" = CURRENT_TIMESTAMP) if T.__sugar_timestamps?
+      sql = "UPDATE #{T.__sugar_quoted_table} SET #{assignments.join(", ")}#{filters}"
+      ::SugarORM::Repo.exec(sql, args).rows_affected
     end
 
     def to_a(db : ::SugarORM::Handle)
