@@ -101,6 +101,7 @@ module SugarSpec
       field rate : Rate, codec: RateCodec
       field fee : Rate?, codec: RateCodec
       field snapshot : Snapshot, codec: SugarORM::JSONB(Snapshot)
+      index :snapshot, gin: true
     end
   end
 
@@ -264,6 +265,10 @@ module SugarSpec
                "id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, " \
                "rate numeric(30,10) NOT NULL, fee numeric(30,10), snapshot jsonb NOT NULL)"
       owner.exec(quotes)
+      SugarSpec::Quote.__sugar_table.indexes.each do |index|
+        add = SugarORM::Differ::AddIndex.new("sugar_quotes", index, concurrently: false)
+        owner.exec(SugarORM::DDL.render(add))
+      end
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Deadline.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Shelf.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Parcel.__sugar_table))
@@ -1110,6 +1115,33 @@ describe "SugarORM with PostgreSQL" do
       error.message.not_nil!.should contain(mismatch)
       expect_raises(SugarORM::ShapeError) do
         SugarORM.sql("SELECT id FROM sugar_teams", as: shape)
+      end
+    end
+  end
+
+  it "finds the rows whose jsonb document contains another, through its GIN index" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      late = {"state" => "late", "by" => "ann"}
+      rows = [
+        SugarSpec::Snapshot.new("first", [late]),
+        SugarSpec::Snapshot.new("second", [{"state" => "paid"}]),
+        SugarSpec::Snapshot.new("third", [{"state" => "late", "by" => "bo"}, {"state" => "paid"}]),
+      ].map do |snapshot|
+        SugarSpec::Quote.create!(rate: SugarSpec::Rate.new("1"), snapshot: snapshot)
+      end
+      quotes = SugarSpec::Quote.query
+      found = quotes.where(snapshot: containing({history: [{state: "late"}]})).order_by(:id)
+      found.to_a.map(&.id).should eq([rows[0].id, rows[2].id])
+      quotes.where(snapshot: containing({history: [late]})).to_a.map(&.id)
+        .should eq([rows[0].id])
+      quotes.where(snapshot: containing({label: "second"})).count.should eq(1)
+      quotes.where(snapshot: containing({label: "fourth"})).count.should eq(0)
+      quotes.where(snapshot: containing(JSON.parse(%({"history": []})))).count.should eq(3)
+
+      SugarORM::Repo.transaction do
+        SugarORM.sql_exec("SET LOCAL enable_seqscan = off")
+        plan = SugarORM::Repo.query_all("EXPLAIN #{found.to_sql}", found.binds, &.read(String))
+        plan.join("\n").should contain("Bitmap Index Scan on index_sugar_quotes_on_snapshot")
       end
     end
   end

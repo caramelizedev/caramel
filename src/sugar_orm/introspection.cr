@@ -8,7 +8,7 @@ module SugarORM
     def self.to_json(tables : Array(Table)) : String
       JSON.build do |json|
         json.object do
-          json.field "version", 4
+          json.field "version", 5
           json.field "tables" do
             json.array do
               tables.each do |table|
@@ -37,6 +37,7 @@ module SugarORM
                           json.field "columns", index.columns
                           json.field "unique", index.unique
                           json.field "where", index.where
+                          json.field "gin", index.gin
                         end
                       end
                     end
@@ -79,8 +80,9 @@ module SugarORM
     def self.from_json(text : String) : Array(Table)
       document = JSON.parse(text)
       version = document["version"].as_i
-      # Version 3 has no index predicates; it reads as version 4 without partial indexes.
-      unless version.in?(3, 4)
+      # Version 3 has no index predicates and version 4 no GIN indexes; each reads as
+      # version 5 without them.
+      unless version.in?(3, 4, 5)
         raise ArgumentError.new("unsupported schema document version")
       end
       document["tables"].as_a.map do |table|
@@ -101,6 +103,7 @@ module SugarORM
             columns: index["columns"].as_a.map(&.as_s),
             unique: index["unique"].as_bool,
             where: index["where"]?.try(&.as_s?),
+            gin: index["gin"]?.try(&.as_bool?) || false,
           )
         end
         foreign_keys = table["foreign_keys"].as_a.map do |key|
@@ -191,9 +194,15 @@ module SugarORM
                    JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.attnum
                    WHERE k.position <= x.indnkeyatts
                    ORDER BY k.position),
-             pg_get_expr(x.indpred, x.indrelid)
+             pg_get_expr(x.indpred, x.indrelid),
+             am.amname::text,
+             ARRAY(SELECT o.opcname::text
+                   FROM unnest(x.indclass::oid[]) WITH ORDINALITY AS c(class, position)
+                   JOIN pg_opclass o ON o.oid = c.class
+                   ORDER BY c.position)
       FROM pg_index x
       JOIN pg_class i ON i.oid = x.indexrelid
+      JOIN pg_am am ON am.oid = i.relam
       JOIN pg_class t ON t.oid = x.indrelid
       JOIN pg_namespace n ON n.oid = t.relnamespace
       WHERE n.nspname = current_schema() AND t.relkind IN ('r', 'p') AND NOT x.indisprimary
@@ -229,8 +238,9 @@ module SugarORM
       ORDER BY 1, 2
       SQL
 
-    COLUMN_ROW      = {String, String, String, Bool, String?, Bool, Bool}
-    INDEX_ROW       = {String, String, Bool, Bool, Bool, Array(String), String?}
+    COLUMN_ROW = {String, String, String, Bool, String?, Bool, Bool}
+    INDEX_ROW  = {String, String, Bool, Bool, Bool, Array(String), String?, String,
+                  Array(String)}
     FOREIGN_KEY_ROW = {String, String, Array(String), String, Array(String), String}
     CHECK_ROW       = {String, String, String}
 
@@ -320,16 +330,21 @@ module SugarORM
                                   skipped : Array(String))
       indexes = by_table(Catalog::Index)
       rows = db.query_all(INDEXES, as: INDEX_ROW)
-      rows.each do |table, name, unique, valid, special, names, predicate|
+      rows.each do |table, name, unique, valid, special, names, predicate, method, classes|
+        gin = method == "gin" && classes == ["jsonb_path_ops"]
+        kind = if special || (predicate && !Catalog.partial_index_name?(table, name))
+                 "expression, partial or constraint index"
+               elsif !(method == "btree" || gin)
+                 "#{method} index other than a jsonb_path_ops gin"
+               end
         if !valid
           invalid << name
-        elsif special || (predicate && !Catalog.partial_index_name?(table, name))
+        elsif kind
           # The differ ignores Caramel-owned tables whole, indexes included.
           next if table.starts_with?("caramel_")
-          skipped << "skipped index #{name} on #{table} " \
-                     "(expression, partial or constraint index)"
+          skipped << "skipped index #{name} on #{table} (#{kind})"
         else
-          indexes[table] << Catalog::Index.new(name, names, unique, predicate)
+          indexes[table] << Catalog::Index.new(name, names, unique, predicate, gin)
         end
       end
       indexes

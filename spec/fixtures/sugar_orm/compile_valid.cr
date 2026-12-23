@@ -10,6 +10,19 @@ class User::CreateChangeset < SugarORM::Changeset(User)
   end
 end
 
+record Payload, kind : String, tags : Array(String) do
+  include JSON::Serializable
+end
+
+struct Event < SugarORM::Schema
+  schema "events" do
+    field id : Int64, primary: true
+    field payload : Payload, codec: SugarORM::JSONB(Payload)
+    field extra : JSON::Any?, codec: SugarORM::JSONB(JSON::Any)
+    index :payload, gin: true
+  end
+end
+
 def exercise(db : DB::Database)
   SugarORM::Repo.database = db
   team = Team.create!(name: "Acme")
@@ -50,6 +63,8 @@ def exercise(db : DB::Database)
   Team.query.group_count(:archived)
   User.query.each_batch(100) { |batch| batch.map(&.email) }
   User.query.page(10, after: 5_i64, direction: :desc).records.map(&.email)
+  Event.query.where(payload: containing({kind: "refund", tags: ["late"]})).to_a.map(&.payload.kind)
+  Event.query.where(extra: containing(JSON.parse(%({"a": 1})))).count(db)
   SugarORM::Repo.transaction(retries: 2) { SugarORM::Repo.exec("SELECT 1") }
 
   SugarORM::Repo.transaction do

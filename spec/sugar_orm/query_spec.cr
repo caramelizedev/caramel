@@ -100,6 +100,20 @@ describe SugarORM::Query do
     nullable.binds.should eq(["2026-10-01", "2026-10-01", "2026-10-31"] of SugarORM::Value)
   end
 
+  it "renders containing a document on a CONTAINABLE codec column as @>, binding its JSON" do
+    quotes = SugarUnit::Quote.query
+    kind = quotes.where(snapshot: containing({total: 3}))
+    kind.to_sql.should end_with(%(WHERE "snapshot" @> $1::jsonb))
+    kind.binds.should eq([%({"total":3})] of SugarORM::Value)
+    any = JSON.parse(%({"tags": ["a"]}))
+    nested = quotes.where(extra: containing(any), price: "1")
+    nested.to_sql.should end_with(%(WHERE "price" = $1 AND "extra" @> $2::jsonb))
+    nested.binds.should eq(["1", %({"tags":["a"]})] of SugarORM::Value)
+    quotes.where(snapshot: containing([1, 2])).binds.should eq(["[1,2]"] of SugarORM::Value)
+    hash = {"total" => 3}
+    quotes.where(snapshot: containing(hash)).binds.should eq([%({"total":3})] of SugarORM::Value)
+  end
+
   it "numbers raw fragment binds after keyword binds and checks their count" do
     fragment = "seats > ? AND ratio < ?"
     query = SugarUnit::Team.query.where(name: "Acme").where(fragment, 3, 1.5)

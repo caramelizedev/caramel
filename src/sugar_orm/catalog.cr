@@ -11,8 +11,9 @@ module SugarORM::Catalog
 
   # `where` is a partial index's predicate, as declared; PostgreSQL rewrites its text, so
   # the differ compares a partial index by its name, which carries a digest of it.
+  # `gin` is a GIN index over one jsonb column with `jsonb_path_ops`; any other is a btree.
   record Index, name : String, columns : Array(String), unique : Bool = false,
-    where : String? = nil
+    where : String? = nil, gin : Bool = false
 
   # The name of the index on *columns* of *table*: `index_<table>_on_<a>_and_<b>`, or over
   # PostgreSQL's 63 bytes `index_<table>_on_<cut>_<fnv8>`, the whole name's FNV-1a 32-bit
