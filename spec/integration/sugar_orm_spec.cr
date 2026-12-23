@@ -75,6 +75,18 @@ module SugarSpec
     end
   end
 
+  # An address is unique whatever its case: a plain unique index holds its lowercase key,
+  # and a check ties the key to the address.
+  struct Member < SugarORM::Schema
+    schema "sugar_members" do
+      field id : Int64, primary: true
+      field email : String
+      field email_key : String
+      index :email_key, unique: true
+      check :email_key, "email_key = lower(email)"
+    end
+  end
+
   record Rate, text : String
 
   module RateCodec
@@ -271,6 +283,11 @@ module SugarSpec
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Category.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Note.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Login.__sugar_table))
+      owner.exec(SugarORM::DDL.create_table(SugarSpec::Member.__sugar_table))
+      SugarSpec::Member.__sugar_table.indexes.each do |index|
+        add = SugarORM::Differ::AddIndex.new("sugar_members", index, concurrently: false)
+        owner.exec(SugarORM::DDL.render(add))
+      end
       SugarSpec::Login.__sugar_table.indexes.each do |index|
         owner.exec(SugarORM::DDL.render(SugarORM::Differ::AddIndex.new("sugar_logins", index,
           concurrently: false)))
@@ -281,18 +298,18 @@ module SugarSpec
       end
       tables = "sugar_teams, sugar_users, sugar_profiles, sugar_quotes, sugar_shelves, " \
                "sugar_sales, sugar_deadlines, sugar_parcels, sugar_categories, sugar_notes, " \
-               "sugar_logins"
+               "sugar_logins, sugar_members"
       sequences = "sugar_teams_id_seq, sugar_users_id_seq, sugar_profiles_id_seq, " \
                   "sugar_quotes_id_seq, sugar_shelves_id_seq, sugar_sales_id_seq, " \
                   "sugar_deadlines_id_seq, sugar_parcels_id_seq, sugar_categories_id_seq, " \
-                  "sugar_notes_id_seq, sugar_logins_id_seq"
+                  "sugar_notes_id_seq, sugar_logins_id_seq, sugar_members_id_seq"
       owner.exec("GRANT SELECT, INSERT, UPDATE, DELETE ON #{tables} TO caramel_model_spec")
       owner.exec("GRANT USAGE, SELECT ON SEQUENCE #{sequences} TO caramel_model_spec")
       yield owner, runtime
     ensure
-      owner.exec("DROP TABLE IF EXISTS sugar_logins, sugar_notes, sugar_categories, " \
-                 "sugar_parcels, sugar_deadlines, sugar_sales, sugar_shelves, sugar_quotes, " \
-                 "sugar_profiles, sugar_users, sugar_teams")
+      owner.exec("DROP TABLE IF EXISTS sugar_members, sugar_logins, sugar_notes, " \
+                 "sugar_categories, sugar_parcels, sugar_deadlines, sugar_sales, " \
+                 "sugar_shelves, sugar_quotes, sugar_profiles, sugar_users, sugar_teams")
       runtime.close
       owner.close
     end
@@ -1110,6 +1127,24 @@ describe "SugarORM with PostgreSQL" do
       error.message.not_nil!.should contain(mismatch)
       expect_raises(SugarORM::ShapeError) do
         SugarORM.sql("SELECT id FROM sugar_teams", as: shape)
+      end
+    end
+  end
+
+  it "keeps an address unique whatever its case through a key the changeset stores" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      join = ->(email : String) do
+        SugarSpec::Member.create(email: email, email_key: email.downcase)
+      end
+      join.call("Ann@Acme.dev").saved?.should be_true
+      taken = join.call("ann@acme.DEV")
+      taken.saved?.should be_false
+      taken.errors["email_key"].should eq(["has already been taken"])
+      join.call("bo@acme.dev").saved?.should be_true
+      found = SugarSpec::Member.query.where(email_key: "ann@acme.dev").first!
+      found.email.should eq("Ann@Acme.dev")
+      expect_raises(SugarORM::CheckViolation, "check_sugar_members_email_key") do
+        SugarSpec::Member.create(email: "Cy@acme.dev", email_key: "Cy@acme.dev")
       end
     end
   end
