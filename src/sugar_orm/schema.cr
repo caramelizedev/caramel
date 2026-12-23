@@ -1075,6 +1075,24 @@ module SugarORM
         {% end %}
       end
 
+      # The fields `page(by:)` orders by: never nil, not the key, and ordered as their values
+      # are. A codec field qualifies when its codec is ORDERABLE.
+      {% pageable = columns.select do |column|
+           kept = !column[:nullable] && !column[:primary]
+           ordered = column[:codec] ? column[:orderable] : (
+             %w(Int32 Int64 UUID Float64 Time String).includes?(column[:scalar]) ||
+             column[:references]
+           )
+           kept && ordered
+         end %}
+      {% for column in pageable %}
+        # The one value `page(by: :{{ column[:name].id }})` takes, so each field's page has its
+        # own cursor type.
+        enum PageBy{{ column[:name].camelcase.id }}
+          {{ column[:name].camelcase.id }}
+        end
+      {% end %}
+
       {% nullable = columns.select { |column| column[:nullable] } %}
 
       {% for column in nullable %}
@@ -1738,6 +1756,41 @@ module SugarORM
               )
             end
           {% end %}
+        {% end %}
+
+        {% for column in pageable %}
+          {% camel = column[:name].camelcase.id %}
+          {% cursor = "::Tuple(#{column[:type].id}, ::#{@type}::PrimaryKey)".id %}
+          # One page of *size* rows in the order of {{ column[:name].id }}, then the primary key,
+          # after the row the cursor *after* names (the `after` of the page before), ascending or
+          # `direction: :desc`. The cursor is the last row's {{ column[:name].id }} and key.
+          def page(size : ::Int32,
+                   *,
+                   by : ::{{ @type }}::PageBy{{ camel }},
+                   after : {{ cursor }}? = nil,
+                   direction : ::Symbol = :asc)
+            stored = after.try do |cursor|
+              [
+                ::{{ @type }}.__sugar_encode_{{ column[:name].id }}(cursor[0]),
+                cursor[1],
+              ] of ::SugarORM::Value
+            end
+            records = __sugar_page_by({{ column[:name] }}, stored, direction, size)
+            more = records.size > size
+            records = records.first(size)
+            last = records.last if more
+            next_cursor = last ? {last.{{ column[:name].id }}, last.__sugar_primary_value} : nil
+            ::SugarORM::Page(typeof(records.first), {{ cursor }}).new(records, next_cursor)
+          end
+
+          def page(db : ::SugarORM::Handle,
+                   size : ::Int32,
+                   *,
+                   by : ::{{ @type }}::PageBy{{ camel }},
+                   after : {{ cursor }}? = nil,
+                   direction : ::Symbol = :asc)
+            ::SugarORM::Repo.using(db) { page(size, by: by, after: after, direction: direction) }
+          end
         {% end %}
       end
 

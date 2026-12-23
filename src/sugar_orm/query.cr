@@ -450,6 +450,27 @@ module SugarORM
       ::SugarORM::Page(typeof(records.first), T::PrimaryKey).new(records, cursor)
     end
 
+    # The rows of one page in the order of *column*, then the primary key, past the cursor
+    # *after* (its column's stored value and its key), one row more than *size* so the caller
+    # sees whether another page follows; public for the generated `page(by:)` only.
+    def __sugar_page_by(column : String, after : Array(Value)?, direction : Symbol, size : Int32)
+      refuse_keyset("page", size, "#{column} and the primary key")
+      unless direction.in?(:asc, :desc)
+        raise ArgumentError.new("page direction must be :asc or :desc, not #{direction.inspect}")
+      end
+      key = %("#{T.__sugar_primary_key}")
+      field = %("#{column}")
+      conditions = @clauses.conditions
+      if after
+        operator = direction == :asc ? ">" : "<"
+        conditions += [::SugarORM::Condition.new("(#{field}, #{key}) #{operator} (?, ?)", after)]
+      end
+      sql = direction_sql(direction)
+      orders = ["#{field} #{sql}", "#{key} #{sql}"]
+      clauses = @clauses.copy_with(conditions: conditions, orders: orders, limit: size + 1)
+      self.class.new(clauses, @preloads).to_a
+    end
+
     # The condition keyword `where` adds for a belongs_to parent query; public for that call only.
     def __sugar_in_condition(column : String) : ::SugarORM::Condition
       refuse_lock("a parent query in where")
@@ -804,10 +825,12 @@ module SugarORM
 
     # What `each_batch` and `page` refuse: a query that already orders or limits, and a size
     # that reads no row.
-    private def refuse_keyset(terminal : String, size : Int32) : Nil
+    private def refuse_keyset(terminal : String,
+                              size : Int32,
+                              order : String = "the primary key") : Nil
       unless @clauses.orders.empty? && @clauses.limit.nil? && @clauses.offset.nil?
         raise ArgumentError.new(
-          "#{terminal} orders by the primary key and sets its own limit; " \
+          "#{terminal} orders by #{order} and sets its own limit; " \
           "remove order_by, limit and offset from this query"
         )
       end

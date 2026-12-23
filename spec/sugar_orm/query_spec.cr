@@ -293,6 +293,21 @@ describe SugarORM::Query do
     end
   end
 
+  it "refuses a page by a field of a query that orders, limits or offsets, and bad arguments" do
+    teams = SugarUnit::Team.query
+    ordered = "page orders by name and the primary key and sets its own limit; " \
+              "remove order_by, limit and offset from this query"
+    expect_raises(ArgumentError, ordered) { teams.order_by(:seats).page(2, by: :name) }
+    expect_raises(ArgumentError, ordered) { teams.limit(1).page(2, by: :name) }
+    expect_raises(ArgumentError, ordered) { teams.offset(1).page(2, by: :name) }
+    expect_raises(ArgumentError, "page takes a size of at least 1") do
+      teams.page(0, by: :name)
+    end
+    expect_raises(ArgumentError, "page direction must be :asc or :desc, not :up") do
+      teams.page(2, by: :name, after: {"Acme", 1_i64}, direction: :up)
+    end
+  end
+
   it "rejects negative limits and offsets and unknown directions" do
     expect_raises(ArgumentError) { SugarUnit::Team.query.limit(-1) }
     expect_raises(ArgumentError) { SugarUnit::Team.query.offset(-1) }

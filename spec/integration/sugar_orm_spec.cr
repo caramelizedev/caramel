@@ -974,6 +974,54 @@ describe "SugarORM with PostgreSQL" do
     end
   end
 
+  it "pages by another field, then the key, through ties and in both directions" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      team = SugarSpec::Team.create!(name: "Acme")
+      users = %w[d b a e c].map do |name|
+        SugarSpec::User.create!(email: "#{name}@acme.dev", team_id: team.id)
+      end
+      # Two rows share each created_at, so only the key orders them.
+      stamps = ["2026-01-03", "2026-01-01", "2026-01-03", "2026-01-02", "2026-01-01"]
+      users.zip(stamps) do |user, stamp|
+        SugarORM.sql_exec("UPDATE sugar_users SET created_at = $1 WHERE id = $2",
+          Time.parse_utc(stamp, "%F"), user.id)
+      end
+      query = SugarSpec::User.query
+      newest_first = [users[2], users[0], users[3], users[4], users[1]].map(&.email)
+      pages = [] of Array(String)
+      after = nil.as({Time, Int64}?)
+      loop do
+        page = query.page(2, by: :created_at, after: after, direction: :desc)
+        pages << page.records.map(&.email)
+        break unless after = page.after
+        after.should eq({page.records.last.created_at, page.records.last.id})
+      end
+      pages.should eq([newest_first[0, 2], newest_first[2, 2], newest_first[4, 1]])
+
+      first = query.page(3, by: :email)
+      first.records.map(&.email).should eq(%w[a b c].map { |name| "#{name}@acme.dev" })
+      query.page(3, by: :email, after: first.after).records.map(&.email)
+        .should eq(%w[d e].map { |name| "#{name}@acme.dev" })
+      query.where(email: starting_with("d")).page(3, by: :email).records.size.should eq(1)
+      query.page(5, by: :email).after.should be_nil
+    end
+  end
+
+  it "pages by an orderable codec field, comparing stored values" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      days = ["2026-03-10", "2026-01-31", "2026-03-10", "2025-12-01"]
+      rows = days.map do |day|
+        SugarSpec::Deadline.create!(due_on: SugarORM::Date.parse(day))
+      end
+      first = SugarSpec::Deadline.query.page(2, by: :due_on)
+      first.records.map(&.id).should eq([rows[3].id, rows[1].id])
+      first.after.should eq({SugarORM::Date.parse("2026-01-31"), rows[1].id})
+      rest = SugarSpec::Deadline.query.page(2, by: :due_on, after: first.after)
+      rest.records.map(&.id).should eq([rows[0].id, rows[2].id])
+      rest.after.should be_nil
+    end
+  end
+
   it "refuses batches and pages of a query that orders, limits or locks, and bad sizes" do
     SugarSpec.with_tables(owner_url, runtime_url) do
       users = SugarSpec::User.query

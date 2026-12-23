@@ -318,3 +318,19 @@ describe "A partial unique index of a tenanted schema" do
     index.columns.should eq(["code", "account_id"])
   end
 end
+
+describe "A page by a field of a tenanted schema" do
+  it "reads only the bound tenant's rows, past the cursor" do
+    acme, globex = two_tenants
+    Tenancy.with(globex) { %w[Zac Zeb].each { |name| TenancySpec::Author.create!(name: name) } }
+    Tenancy.with(acme) do
+      %w[Zia Zed Zoe].each { |name| TenancySpec::Author.create!(name: name) }
+      authors = TenancySpec::Author.query.where(name: starting_with("Z"))
+      first = authors.page(2, by: :name)
+      first.records.map(&.name).should eq(%w[Zed Zia])
+      rest = authors.page(2, by: :name, after: first.after)
+      rest.records.map(&.name).should eq(%w[Zoe])
+      rest.after.should be_nil
+    end
+  end
+end
