@@ -180,6 +180,27 @@ cases = {
     "Login has no unique index on email.",
     "(a partial one, with `where:`, is no upsert target).",
   ],
+  "compile_derived_unknown_source" => [
+    "compile_derived_unknown_source.cr:3:8",
+    "Field 'email_key' derives from 'emial', which is not a field of Member that a " \
+    "changeset writes.",
+    "Remediation: name one of these fields in `from:`.",
+    "compile_derived_unknown_source.cr:7:11",
+  ],
+  "compile_derived_no_block" => [
+    "compile_derived_no_block.cr:3:8",
+    "A derived field takes `from: :field` and a block of one argument",
+    "compile_derived_no_block.cr:7:5",
+  ],
+  "compile_derived_param" => [
+    "compile_derived_param.cr:12:9",
+    "param 'email_key' names a field Member derives from 'email', which every changeset fills.",
+    "Remediation: declare `param email` and remove `param email_key`.",
+  ],
+  "compile_derived_write" => [
+    "compile_derived_write.cr:11:8",
+    "no overload matches 'Member.create', email: String, email_key: String",
+  ],
   "compile_enum_flags" => [
     "compile_enum_flags.cr:12:11",
     "Field 'perks' is the @[Flags] enum Perk, whose value can be several members at once.",

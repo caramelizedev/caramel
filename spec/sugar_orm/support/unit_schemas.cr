@@ -217,6 +217,28 @@ module SugarUnit
     end
   end
 
+  # A slug every changeset derives from the title.
+  struct Article < SugarORM::Schema
+    schema "articles" do
+      field id : Int64, primary: true
+      field title : String
+      field slug : String, from: :title do |title|
+        title.downcase.gsub(/[^a-z0-9]+/, "-").strip('-')
+      end
+      field subtitle : String?
+      field subtitle_key : String?, from: :subtitle, &.try(&.downcase)
+      index :slug, unique: true
+    end
+  end
+
+  class Article::Retitle < SugarORM::Changeset(Article)
+    param title : String
+
+    def validate(cs)
+      cs.unique_constraint(:slug, "is another article's", on: :title)
+    end
+  end
+
   class Badge::Grant < SugarORM::Changeset(Badge)
     param id : UUID
     param label : String
