@@ -313,6 +313,54 @@ describe SugarORM::Query do
     end
   end
 
+  it "refuses a page by a field of a query that orders, limits or offsets, and bad arguments" do
+    teams = SugarUnit::Team.query
+    ordered = "page orders by name and the primary key and sets its own limit; " \
+              "remove order_by, limit and offset from this query"
+    expect_raises(ArgumentError, ordered) { teams.order_by(:seats).page(2, by: :name) }
+    expect_raises(ArgumentError, ordered) { teams.limit(1).page(2, by: :name) }
+    expect_raises(ArgumentError, ordered) { teams.offset(1).page(2, by: :name) }
+    expect_raises(ArgumentError, "page takes a size of at least 1") do
+      teams.page(0, by: :name)
+    end
+    expect_raises(ArgumentError, "page direction must be :asc or :desc, not :up") do
+      teams.page(2, by: :name, after: {"Acme", 1_i64}, direction: :up)
+    end
+  end
+
+  it "reads a page as records with helpers, and writes its cursors as query parameters" do
+    at = Time.utc(2026, 5, 1, 12, 0, 0, nanosecond: 123_456_000)
+    page = SugarORM::Page(String, {Time, Int64}).new(%w[a b], {at, 7_i64}, {at, 3_i64})
+    page.map(&.upcase).should eq(%w[A B])
+    page.size.should eq(2)
+    page.empty?.should be_false
+    page.more?.should be_true
+    page.earlier?.should be_true
+    page.after_params.should eq({"after" => "2026-05-01T12:00:00.123456Z", "after_key" => "7"})
+    page.before_params.should eq({"before" => "2026-05-01T12:00:00.123456Z", "before_key" => "3"})
+    page.after_params("next").keys.should eq(%w[next next_key])
+
+    keyed = SugarORM::Page(String, Int64).new([] of String, nil)
+    keyed.empty?.should be_true
+    keyed.more?.should be_false
+    keyed.earlier?.should be_false
+    keyed.after_params.should be_empty
+    SugarORM::Page(String, Int64).new(%w[a], 9_i64).after_params.should eq({"after" => "9"})
+    id = UUID.new("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b")
+    SugarORM::Page(String, {String, UUID}).new(%w[a], {"x", id}).after_params
+      .should eq({"after" => "x", "after_key" => id.to_s})
+  end
+
+  it "refuses a page given both after: and before:" do
+    message = "page takes after: or before:, not both"
+    expect_raises(ArgumentError, message) do
+      SugarUnit::Team.query.page(2, after: 1_i64, before: 5_i64)
+    end
+    expect_raises(ArgumentError, message) do
+      SugarUnit::Team.query.page(2, by: :name, after: {"a", 1_i64}, before: {"z", 5_i64})
+    end
+  end
+
   it "rejects negative limits and offsets and unknown directions" do
     expect_raises(ArgumentError) { SugarUnit::Team.query.limit(-1) }
     expect_raises(ArgumentError) { SugarUnit::Team.query.offset(-1) }

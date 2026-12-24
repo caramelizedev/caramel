@@ -266,6 +266,47 @@ module Caramel
       {% end %}
     end
 
+    # A cursor of two values that bind together: `cursor after : {Time, Int64}` binds `after`
+    # and `after_key`, as `SugarORM::Page#after_params` writes them, and `after` returns the
+    # pair, or nil when neither is given. One without the other is an error on the missing
+    # one. Each value binds as a nilable field of its type does.
+    macro cursor(decl)
+      {% name = decl.var.id %}
+      {% where = "\n      cursor #{decl}" %}
+      {% if decl.filename %}
+        {% where = "\n  --> #{decl.filename.id}:#{decl.line_number}:#{decl.column_number}" +
+                   where %}
+      {% end %}
+      {% tuple = decl.type.is_a?(Generic) && decl.type.name.stringify.gsub(/\A::/, "") == "Tuple" %}
+      {% pair = tuple && decl.type.type_vars.size == 2 %}
+      {% unless pair && decl.value.is_a?(Nop) %}
+        {% decl.raise "cursor takes a pair of types and no default, " +
+                      "like `cursor after : {Time, Int64}`: #{name}#{where.id}" %}
+      {% end %}
+      {% value_type = decl.type.type_vars[0] %}
+      {% key_type = decl.type.type_vars[1] %}
+      {% key = "#{name}_key".id %}
+      field {{ name }} : {{ value_type }}?
+      field {{ key }} : {{ key_type }}?
+
+      CARAMEL_CURSOR_{{ name.upcase }} = {{ name.stringify }}
+
+      def {{ name }} : ::Tuple({{ value_type }}, {{ key_type }})?
+        value = @{{ name }}
+        key = @{{ key }}
+        {value, key} if !value.nil? && !key.nil?
+      end
+
+      def __caramel_pair_{{ name }} : Nil
+        return if @errors.has_key?({{ name.stringify }}) || @errors.has_key?({{ key.stringify }})
+        if @{{ name }}.nil? && !@{{ key }}.nil?
+          add_error({{ name.stringify }}, ::Caramel::Wording.required)
+        elsif !@{{ name }}.nil? && @{{ key }}.nil?
+          add_error({{ key.stringify }}, ::Caramel::Wording.required)
+        end
+      end
+    end
+
     # An `Array(T)` field of a scalar type: bounded by `max:` and optionally
     # `min:`, each item converted like a field of its type.
     macro __caramel_array_field(decl, min, max, default, where)
@@ -404,6 +445,11 @@ module Caramel
           {% for constant in @type.constants %}
             {% if constant.stringify.starts_with?("CARAMEL_FIELD_") %}
               contract.__caramel_assign_{{ @type.constant(constant)[0].id }}(input)
+            {% end %}
+          {% end %}
+          {% for constant in @type.constants %}
+            {% if constant.stringify.starts_with?("CARAMEL_CURSOR_") %}
+              contract.__caramel_pair_{{ @type.constant(constant).id }}
             {% end %}
           {% end %}
         {% end %}
