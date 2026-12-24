@@ -149,6 +149,39 @@ describe SugarORM::Changeset do
   end
 end
 
+describe "A derived field" do
+  article = SugarUnit::Article.new(id: 3_i64, title: "Tea Time", slug: "tea-time",
+    subtitle: nil, subtitle_key: nil)
+
+  it "is filled by every changeset that writes the field it derives from" do
+    inserted = SugarUnit::Article::DefaultChangeset.new(title: "Hello, World!", subtitle: "Hi")
+    expected = {
+      "title" => "Hello, World!", "slug" => "hello-world",
+      "subtitle" => "Hi", "subtitle_key" => "hi",
+    } of String => SugarORM::Value
+    inserted.changes.should eq(expected)
+    SugarUnit::Article::DefaultChangeset.new(article, subtitle: nil).changes.should be_empty
+    SugarUnit::Article::Retitle.new(article, title: "Tea  time").changes
+      .should eq({"title" => "Tea  time"} of String => SugarORM::Value)
+    SugarUnit::Article::Retitle.new(article, title: "Tea for Two").changes
+      .should eq({"title" => "Tea for Two", "slug" => "tea-for-two"} of String => SugarORM::Value)
+  end
+
+  it "puts its errors on the field it derives from, once" do
+    SugarUnit::Article::DefaultChangeset.new.errors.should eq({"title" => ["is required"]})
+    SugarUnit::Article::DefaultChangeset.new(title: nil).errors
+      .should eq({"title" => ["is required"]})
+    SugarUnit::Article.__sugar_error_column("slug").should eq("title")
+    SugarUnit::Article.__sugar_error_column("subtitle").should eq("subtitle")
+  end
+
+  it "computes its value with the block it declares, nil included" do
+    SugarUnit::Article::SUGAR_FIELDS[:slug][:derived_from].should eq("title")
+    SugarUnit::Article.__sugar_derive_slug("A Day Out").should eq("a-day-out")
+    SugarUnit::Article.__sugar_derive_subtitle_key(nil).should be_nil
+  end
+end
+
 describe "A changeset's belongs_to params" do
   it "are named in BelongsToParam, which only a changeset with one declares" do
     names = SugarUnit::Loan::DefaultChangeset::BelongsToParam.names

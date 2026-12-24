@@ -124,7 +124,7 @@ module SugarORM
         {% statement_at = "\n  --> #{statement.filename.id}:" +
                           "#{statement.line_number}:#{statement.column_number}" %}
         {% plain = statement.is_a?(Call) && statement.receiver.is_a?(Nop) %}
-        {% unless plain && statement.block.is_a?(Nop) %}
+        {% unless plain && (statement.block.is_a?(Nop) || statement.name.stringify == "field") %}
           {% problem = "Unknown schema declaration `#{statement}`.\n" + holds_only %}
           {% statement.raise problem + statement_at %}
         {% end %}
@@ -144,12 +144,13 @@ module SugarORM
           {% name = declaration.var.stringify %}
           {% options = {} of Nil => Nil %}
           {% for argument in named %}
-            {% known = %w(primary renamed_from codec version words) %}
+            {% known = %w(primary renamed_from codec version words from) %}
             {% unless known.includes?(argument.name.stringify) %}
               {% problem = "Unknown field option '#{argument.name}' " +
                            "on field '#{name.id}'.\n" +
                            "Remediation: fields accept only `primary: true`, " +
-                           "`renamed_from: :old_name`, `codec: Codec`, `version: true` " +
+                           "`renamed_from: :old_name`, `codec: Codec`, `version: true`, " +
+                           "`from: :field` with a block that derives the value " +
                            "and, on an enum field, `words: {member: \"word\"}`." %}
               {% statement.raise problem + statement_at %}
             {% end %}
@@ -361,6 +362,26 @@ module SugarORM
             {% end %}
             {% renamed = source.id.stringify %}
           {% end %}
+          {% derived_from = nil %}
+          {% derive = statement.block %}
+          {% if options.keys.includes?("from") || !derive.is_a?(Nop) %}
+            {% source = options["from"] %}
+            {% unless source.is_a?(SymbolLiteral) && !derive.is_a?(Nop) && derive.args.size == 1 %}
+              {% problem = "A derived field takes `from: :field` and a block of one argument " +
+                           "that computes its value from that field.\n" +
+                           "Remediation: write it like " +
+                           "`field #{name.id} : #{type}, from: :email, &.downcase(:ascii)`." %}
+              {% statement.raise problem + statement_at %}
+            {% end %}
+            {% if is_primary || options["version"] == true || !value.is_a?(Nop) %}
+              {% problem = "Field '#{name.id}' derives from '#{source.id}', " +
+                           "so it is no primary key, no version and takes no default.\n" +
+                           "Remediation: drop `from:` and its block, " +
+                           "or drop the other option." %}
+              {% statement.raise problem + statement_at %}
+            {% end %}
+            {% derived_from = source.id.stringify %}
+          {% end %}
           {% column_type = codec ? alias_type : "::#{scalar.id}" %}
           {% resolved = codec ? (codec.is_a?(Generic) ? codec.name : codec).resolve? : nil %}
           {% orderable = false %}
@@ -388,6 +409,8 @@ module SugarORM
                orderable:    orderable,
                written:      written,
                references:   nil,
+               derived_from: derived_from,
+               derive:       derive,
              } %}
 
         {% elsif kind == "timestamps" %}
@@ -988,8 +1011,54 @@ module SugarORM
           {% node.raise problem + node_at %}
         {% end %}
       {% end %}
+      {% for column in columns %}
+        {% if column[:derived_from] %}
+          {% source = columns.find { |other| other[:name] == column[:derived_from] } %}
+          {% node = column[:node] %}
+          {% node_at = "\n  --> #{node.filename.id}:#{node.line_number}:#{node.column_number}" %}
+          {% writable = columns.reject { |other| other[:system] || other[:derived_from] } %}
+          {% unless source && !source[:system] && !source[:derived_from] &&
+                      !versions.includes?(source[:name]) %}
+            {% problem = "Field '#{column[:name].id}' derives from " +
+                         "'#{column[:derived_from].id}', which is not a field of #{@type} " +
+                         "that a changeset writes.\n" +
+                         "Fields: #{writable.map { |other| other[:name] }.join(", ").id}\n" +
+                         "Remediation: name one of these fields in `from:`." %}
+            {% node.raise problem + node_at %}
+          {% end %}
+        {% end %}
+      {% end %}
+      {% derived = columns.select { |column| column[:derived_from] } %}
       {% primary_key = primary[0] %}
       {% key_column = columns.find { |column| column[:primary] } %}
+
+      {% for column in derived %}
+        {% source = columns.find { |other| other[:name] == column[:derived_from] } %}
+        {% derive = column[:derive] %}
+        # :nodoc:
+        # The value of {{ column[:name].id }}, computed from {{ source[:name].id }}.
+        def self.__sugar_derive_{{ column[:name].id }}(
+          {{ derive.args[0] }} : {{ source[:type].id }},
+        ) : {{ column[:type].id }}
+          {{ derive.body }}
+        end
+      {% end %}
+
+      # :nodoc:
+      # The column an error on *column* goes to: a derived field's errors go to the field it
+      # derives from, which the caller wrote.
+      def self.__sugar_error_column(column : String) : String
+        {% if derived.empty? %}
+          column
+        {% else %}
+          case column
+          {% for column in derived %}
+            when {{ column[:name] }} then {{ column[:derived_from] }}
+          {% end %}
+          else column
+          end
+        {% end %}
+      end
 
       SUGAR_TABLE = {{ table }}
 
@@ -1018,6 +1087,7 @@ module SugarORM
             system:     {{ column[:system] }},
             primary:    {{ column[:primary] }},
             references: {{ column[:references] ? true : false }},
+            derived_from: {{ column[:derived_from] }},
           },
         {% end %}
       }
@@ -1592,7 +1662,7 @@ module SugarORM
         end
 
         {% settable = columns.reject do |column|
-             column[:system] || versions.includes?(column[:name])
+             column[:system] || versions.includes?(column[:name]) || column[:derived_from]
            end %}
         {% unless settable.empty? %}
           {% update_signature = settable.map do |column|
@@ -1618,6 +1688,11 @@ module SugarORM
               unless {{ column[:name].id }}.is_a?(::SugarORM::Unset)
                 __sugar_changes[{{ column[:name] }}] =
                   ::{{ @type }}.__sugar_encode_{{ column[:name].id }}({{ column[:name].id }})
+                {% for field in derived.select { |other| other[:derived_from] == column[:name] } %}
+                  {% name = field[:name].id %}
+                  __sugar_changes[{{ field[:name] }}] = ::{{ @type }}.__sugar_encode_{{ name }}(
+                    ::{{ @type }}.__sugar_derive_{{ name }}({{ column[:name].id }}))
+                {% end %}
               end
             {% end %}
             __sugar_update_all(__sugar_changes)
@@ -1751,7 +1826,7 @@ module SugarORM
       # defines CreateChangeset / UpdateChangeset.
       class DefaultChangeset < ::SugarORM::Changeset(::{{ @type }})
         {% for column in columns %}
-          {% unless column[:system] %}
+          {% unless column[:system] || column[:derived_from] %}
             param {{ column[:name].id }} : {{ column[:declared].id }}
           {% end %}
         {% end %}

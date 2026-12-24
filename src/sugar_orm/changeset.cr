@@ -50,7 +50,8 @@ module SugarORM
     @record : T? = nil
     @saved = false
     @changes = {} of String => Value
-    @unique_constraints = [] of {String, String}
+    # The column the violated index leads with, the column that takes the error and its message.
+    @unique_constraints = [] of {String, String, String}
     # The constraint name, the column that takes the error and an explicit message.
     @check_constraints = [] of {String, String, String?}
     # Messages `foreign_key_constraint` words a belongs_to param's error with, by column.
@@ -109,6 +110,12 @@ module SugarORM
         {% declaration.raise "param '#{name.id}' is declared twice in #{@type}.\n" +
                              "Remediation: remove the duplicate `param #{name.id}`." +
                              location %}
+      {% end %}
+      {% if field[:derived_from] %}
+        {% declaration.raise "param '#{name.id}' names a field #{schema} derives from " +
+                             "'#{field[:derived_from].id}', which every changeset fills.\n" +
+                             "Remediation: declare `param #{field[:derived_from].id}` " +
+                             "and remove `param #{name.id}`." + location %}
       {% end %}
       {% hint = field[:nullable] ? " (or its non-nil form)" : "" %}
       {% if field[:references] %}
@@ -247,6 +254,15 @@ module SugarORM
         \{% declared = params.map { |param| "#{param[0].id} : #{param[1].id}" + unset } %}
         \{% keywords = declared.join(", ") %}
         \{% after_record = params.empty? ? "" : ", *, #{keywords.id}" %}
+        \{% given = params.map { |param| param[0] } %}
+        \{% derivations = [] of Nil %}
+        \{% for field, column in schema.constant(:SUGAR_FIELDS) %}
+          \{% source = column[:derived_from] %}
+          \{% if source && given.includes?(source) %}
+            \{% type = schema.constant(:SUGAR_FIELDS)[source][:type] %}
+            \{% derivations << {field.stringify, source, type} %}
+          \{% end %}
+        \{% end %}
 
         def initialize(record : ::\{{schema}}\{{after_record.id}})
           @original = record
@@ -254,6 +270,12 @@ module SugarORM
             \{% name = param[0].id %}
             unless \{{name}}.is_a?(::SugarORM::Unset)
               __sugar_put(\{{param[0]}}, ::\{{schema}}.__sugar_encode_\{{name}}(\{{name}}))
+            end
+          \{% end %}
+          \{% for derivation in derivations %}
+            if (__sugar_source = \{{derivation[1].id}}).is_a?(\{{derivation[2].id}})
+              __sugar_put(\{{derivation[0]}}, ::\{{schema}}.__sugar_encode_\{{derivation[0].id}}(
+                ::\{{schema}}.__sugar_derive_\{{derivation[0].id}}(__sugar_source)))
             end
           \{% end %}
           __sugar_prepare
@@ -266,13 +288,19 @@ module SugarORM
               __sugar_put(\{{param[0]}}, ::\{{schema}}.__sugar_encode_\{{name}}(\{{name}}))
             end
           \{% end %}
+          \{% for derivation in derivations %}
+            if (__sugar_source = \{{derivation[1].id}}).is_a?(\{{derivation[2].id}})
+              __sugar_put(\{{derivation[0]}}, ::\{{schema}}.__sugar_encode_\{{derivation[0].id}}(
+                ::\{{schema}}.__sugar_derive_\{{derivation[0].id}}(__sugar_source)))
+            end
+          \{% end %}
           __sugar_prepare
         end
 
         \{% if @type.has_constant?(:SUGAR_UPSERT) %}
           \{% upsert = @type.constant(:SUGAR_UPSERT) %}
           \{% fields = schema.constant(:SUGAR_FIELDS) %}
-          \{% known = params.map { |param| param[0] } %}
+          \{% known = params.map { |param| param[0] } + derivations.map { |entry| entry[0] } %}
           \{% for column in upsert[:keys] + upsert[:update] %}
             \{% unless known.includes?(column) %}
               \{% raise "upsert names '#{column.id}', which is not a param of #{@type}.\n" +
@@ -288,7 +316,15 @@ module SugarORM
             {
               conflict: [\{% for c in upsert[:conflict] %}\{{ c }}, \{% end %}] of String,
               keys:     [\{% for c in upsert[:keys] %}\{{ c }}, \{% end %}] of String,
-              update:   [\{% for c in upsert[:update] %}\{{ c }}, \{% end %}] of String,
+              update:   [
+                \{% for c in upsert[:update] %}\{{ c }}, \{% end %}
+                \{% for entry in derivations %}
+                  \{% source_updated = upsert[:update].includes?(entry[1]) %}
+                  \{% if source_updated && !upsert[:conflict].includes?(entry[0]) %}
+                    \{{ entry[0] }},
+                  \{% end %}
+                \{% end %}
+              ] of String,
             }
           end
         \{% end %}
@@ -433,10 +469,13 @@ module SugarORM
     end
 
     # Maps a unique violation (SQLSTATE 23505) of the index that leads with
-    # `field` to an error on it, instead of raising, when this changeset saves.
+    # `field` to an error on it, instead of raising, when this changeset saves. The error
+    # goes on the field `on:` names, or, for a field derived from another, on that one.
     def unique_constraint(field : T::Field,
-                          message : String = Wording.taken) : Nil
-      @unique_constraints << {T.__sugar_column(field), message}
+                          message : String = Wording.taken, *, on target : T::Field? = nil) : Nil
+      column = T.__sugar_column(field)
+      shown = target ? T.__sugar_column(target) : T.__sugar_error_column(column)
+      @unique_constraints << {column, shown, message}
     end
 
     # Maps a violation (SQLSTATE 23514) of the range check `check`, named by its
@@ -449,7 +488,7 @@ module SugarORM
         raise ArgumentError.new("check_constraint(:#{check}) names an expression check, " \
                                 "which bounds no field; pass on: :field")
       end
-      @check_constraints << {declared.name, column, message}
+      @check_constraints << {declared.name, T.__sugar_error_column(column), message}
     end
 
     # Maps a violation of any declared check, such as a named SQL expression, to
@@ -745,11 +784,11 @@ module SugarORM
                   else
                     insert? && T.__sugar_required_columns.includes?(column)
                   end
-        add_error(column, Wording.required) if missing
+        error_once(T.__sugar_error_column(column), Wording.required) if missing
       end
       require_upsert_keys
       validate(self)
-      @unique_constraints << {key, Wording.taken} if insert? && __sugar_key_given?
+      @unique_constraints << {key, key, Wording.taken} if insert? && __sugar_key_given?
     end
 
     # A UUID-keyed insert takes its id when it is built, unless `param id` gave one.
@@ -771,8 +810,7 @@ module SugarORM
       return unless upsert && insert?
       upsert[:keys].each do |column|
         next if @changes.has_key?(column) && !@changes[column].nil?
-        next if @errors[column]?.try(&.includes?(Wording.required))
-        add_error(column, Wording.required)
+        error_once(T.__sugar_error_column(column), Wording.required)
       end
     end
 
@@ -878,6 +916,12 @@ module SugarORM
       end
     end
 
+    # Adds *message* to *field* unless it is there already, as when a derived field and the
+    # field it derives from are both missing.
+    private def error_once(field : String, message : String) : Nil
+      add_error(field, message) unless @errors[field]?.try(&.includes?(message))
+    end
+
     private def maps_violations? : Bool
       !(@unique_constraints.empty? && @check_constraints.empty? && written_references.empty?)
     end
@@ -900,7 +944,8 @@ module SugarORM
       table = T.__sugar_table_name
       case violation
       when UniqueViolation
-        @unique_constraints.find { |(column, _)| violation.on?(table, column) }
+        entry = @unique_constraints.find { |(column, _, _)| violation.on?(table, column) }
+        entry.try { |(_, shown, message)| {shown, message} }
       when CheckViolation
         return unless violation.table.nil? || violation.table == table
         entry = @check_constraints.find { |(name, _, _)| name == violation.constraint } || return

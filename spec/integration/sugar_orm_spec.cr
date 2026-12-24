@@ -75,16 +75,31 @@ module SugarSpec
     end
   end
 
-  # An address is unique whatever its case: a plain unique index holds its lowercase key,
-  # and a check ties the key to the address. Both sides fold ASCII letters only, so Crystal
-  # and PostgreSQL agree whatever the database's locale.
+  # An address is unique whatever its case: every write derives its lowercase key, a plain
+  # unique index holds the key, and a check ties it to the address. Both sides fold ASCII
+  # letters only, so Crystal and PostgreSQL agree whatever the database's locale.
   struct Member < SugarORM::Schema
     schema "sugar_members" do
       field id : Int64, primary: true
       field email : String
-      field email_key : String
+      field email_key : String, from: :email, &.downcase(:ascii)
       index :email_key, unique: true
       check :email_key, %(email_key = lower(email COLLATE "C"))
+    end
+  end
+
+  # An upsert on the derived key: a known address in any case updates its row.
+  class Member::Join < SugarORM::Changeset(Member)
+    param email : String
+    upsert on: :email_key, update: [:email]
+  end
+
+  # A taken key, in words of its own, on the field a form shows.
+  class Member::Readdress < SugarORM::Changeset(Member)
+    param email : String
+
+    def validate(cs)
+      cs.unique_constraint(:email_key, "belongs to another member", on: :email)
     end
   end
 
@@ -1132,31 +1147,41 @@ describe "SugarORM with PostgreSQL" do
     end
   end
 
-  it "keeps an address unique whatever its case through a key the changeset stores" do
+  it "keeps an address unique whatever its case through a key every write derives" do
     SugarSpec.with_tables(owner_url, runtime_url) do
-      join = ->(email : String) do
-        SugarSpec::Member.create(email: email, email_key: email.downcase(:ascii))
-      end
-      join.call("Ann@Acme.dev").saved?.should be_true
-      taken = join.call("ann@acme.DEV")
+      SugarSpec::Member.create(email: "Ann@Acme.dev").saved?.should be_true
+      taken = SugarSpec::Member.create(email: "ann@acme.DEV")
       taken.saved?.should be_false
-      taken.errors["email_key"].should eq(["has already been taken"])
-      join.call("bo@acme.dev").saved?.should be_true
+      taken.errors.should eq({"email" => ["has already been taken"]})
+      SugarSpec::Member.create.errors.should eq({"email" => ["is required"]})
+      bo = SugarSpec::Member.create!(email: "Bo@acme.dev")
+      bo.email_key.should eq("bo@acme.dev")
+      SugarSpec::Member.create!(email: "Émilie@Acme.dev").email_key.should eq("Émilie@acme.dev")
       found = SugarSpec::Member.query.where(email_key: "ann@acme.dev").first!
       found.email.should eq("Ann@Acme.dev")
+
+      found.update!(email: "Ann.B@acme.dev").email_key.should eq("ann.b@acme.dev")
+      found.update(email: "BO@acme.dev").errors["email"].should eq(["has already been taken"])
+      readdress = SugarSpec::Member::Readdress.new(found, email: "bo@ACME.dev")
+      readdressed = SugarORM::Repo.update(readdress)
+      readdressed.errors.should eq({"email" => ["belongs to another member"]})
+      SugarSpec::Member.query.where(id: bo.id).update_all(email: "Dee@acme.dev").should eq(1)
+      SugarSpec::Member.query.where(email_key: "dee@acme.dev").count.should eq(1)
+
+      joined = SugarORM::Repo.insert(SugarSpec::Member::Join.new(email: "ANN.B@ACME.dev"))
+      joined.saved?.should be_true
+      joined.record.id.should eq(found.id)
+      joined.record.email.should eq("ANN.B@ACME.dev")
+      joined.record.email_key.should eq("ann.b@acme.dev")
+      batch = [SugarSpec::Member::Join.new(email: "Cy@acme.dev"),
+               SugarSpec::Member::Join.new(email: "DEE@acme.dev")]
+      SugarORM::Repo.insert_all(batch).should be_true
+      batch.map(&.record.email_key).should eq(["cy@acme.dev", "dee@acme.dev"])
+      SugarSpec::Member.query.count.should eq(4)
+
       expect_raises(SugarORM::CheckViolation, "check_sugar_members_email_key") do
-        SugarSpec::Member.create(email: "Cy@acme.dev", email_key: "Cy@acme.dev")
+        SugarORM.sql_exec("UPDATE sugar_members SET email_key = email")
       end
-      join.call("Émilie@Acme.dev").saved?.should be_true
-      expect_raises(SugarORM::CheckViolation, "check_sugar_members_email_key") do
-        found.update(email: "Ann.B@acme.dev")
-      end
-      moved = found.update(email: "Ann.B@acme.dev", email_key: "ann.b@acme.dev")
-      moved.saved?.should be_true
-      SugarSpec::Member.query.where(email_key: "ann.b@acme.dev").first!.email
-        .should eq("Ann.B@acme.dev")
-      found.update(email: "Bo@acme.dev", email_key: "bo@acme.dev")
-        .errors["email_key"].should eq(["has already been taken"])
     end
   end
 
