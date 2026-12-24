@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In spec/fixtures/sugar_orm/compile_containing_unknown_key.cr:14:57
+
+ 14 | Event.query.where(payload: containing({knd: "refund"})).to_a
+                                                              ^---
+Error: undefined method 'to_a' for Event::PayloadDocumentMismatch(NamedTuple("where(payload: containing(…)) names the key 'knd', which Payload has not. Remediation: name one of its keys: kind, tags": Nil))
+
+Did you mean 'to_s'?

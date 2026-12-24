@@ -1105,6 +1105,23 @@ module SugarORM
         end
       {% end %}
 
+      # The containable columns whose codec is `SugarORM::JSONB(T)`, so `containing` can be
+      # checked against `T`.
+      {% documented = columns.select do |column|
+           codec = column[:codec]
+           column[:containable] && codec.is_a?(Generic) &&
+             codec.name.resolve == ::SugarORM::JSONB
+         end %}
+      {% for column in documented %}
+        # Returned by `where({{ column[:name].id }}: containing(document))` when the document
+        # names a key or a value type the field's type does not have. It defines no query
+        # methods, so using it fails to compile at the caller's line, with the remediation in
+        # the type's name.
+        struct {{ column[:name].camelcase.id }}DocumentMismatch(Remediation) <
+          ::SugarORM::DocumentMismatch
+        end
+      {% end %}
+
       {% for column_name in bands.map(&.[:column]).uniq %}
         {% mine = bands.select { |band| band[:column] == column_name } %}
         {% camel = column_name.camelcase %}
@@ -1313,8 +1330,8 @@ module SugarORM
             # Libraries outside the framework call it, so changing its name, arguments or
             # meaning breaks them.
             def self.__sugar_encode_{{ column[:name].id }}(
-              value : ::SugarORM::Contains
-            ) : ::SugarORM::Contains
+              value : ::SugarORM::Containment
+            ) : ::SugarORM::Containment
               value
             end
           {% end %}
@@ -1515,7 +1532,7 @@ module SugarORM
                  "Range(#{sugar.id}, ::Nil)",
                  "Range(::Nil, #{sugar.id})",
                ] : [] of Nil
-               contained = column[:containable] ? ["::SugarORM::Contains"] : [] of Nil
+               contained = column[:containable] ? ["::SugarORM::Containment"] : [] of Nil
                accepted = [sugar] + ranges + contained + nilable
              else
                negated = ([scalar, "Array(#{scalar.id})"] + ranges).map do |type|
@@ -1611,13 +1628,18 @@ module SugarORM
               )
             end
           {% end %}
-          {% if nullable.empty? %}
-            __sugar_where(__sugar_conditions)
-          {% else %}
-            __sugar_refuse_nilable(
-              __sugar_where(__sugar_conditions), {{ nullable.map(&.[:name].id).join(", ").id }}
+          __sugar_checked = __sugar_where(__sugar_conditions)
+          {% unless nullable.empty? %}
+            __sugar_checked = __sugar_refuse_nilable(
+              __sugar_checked, {{ nullable.map(&.[:name].id).join(", ").id }}
             )
           {% end %}
+          {% unless documented.empty? %}
+            __sugar_checked = __sugar_refuse_document(
+              __sugar_checked, {{ documented.map(&.[:name].id).join(", ").id }}
+            )
+          {% end %}
+          __sugar_checked
         end
 
         def self.where(*, {{ signature.id }})
@@ -1695,6 +1717,80 @@ module SugarORM
             {% end %}
             \{% else %}
               query
+            \{% end %}
+          end
+        {% end %}
+
+        {% unless documented.empty? %}
+          {% checked_arguments = (["query : Q"] + documented.map_with_index do |column, index|
+               "#{column[:name].id} : D#{index}"
+             end).join(", ") %}
+          {% checked_variables = (["Q"] + documented.map_with_index do |_column, index|
+               "D#{index}"
+             end).join(", ") %}
+
+          # *query*, or the sentinel of the first column whose `containing(document)` names a
+          # key its type does not have, or gives a key a value of another JSON kind. A
+          # document's nested objects and a Hash or a `JSON::Any` are not checked.
+          private def __sugar_refuse_document({{ checked_arguments.id }}) \
+            forall {{ checked_variables.id }}
+            \{% begin %}
+            \{% mismatch = nil %}
+            {% for column, index in documented %}
+              {% document = column[:codec].type_vars[0] %}
+              {% name = column[:name].id %}
+              \{% given = D{{ index }} %}
+              \{% if !mismatch && given < ::SugarORM::Containment &&
+                    given.type_vars[0].name.stringify.starts_with?("NamedTuple(") &&
+                    {{ document }}.resolve < ::JSON::Serializable %}
+                \{% shape = {{ document }}.resolve %}
+                \{% json_kinds = {"String" => "string", "Bool" => "boolean", "Nil" => "null",
+                                  "Array" => "array", "JSON::Any" => "any"} %}
+                \{% fields = {} of Nil => Nil %}
+                \{% for ivar in shape.instance_vars %}
+                  \{% field = ivar.annotation(::JSON::Field) %}
+                  \{% unless field && field[:ignore] %}
+                    \{% renamed = field && field[:key] %}
+                    \{% json_name = renamed ? field[:key].id.stringify : ivar.name.stringify %}
+                    \{% fields[json_name] = ivar.type %}
+                  \{% end %}
+                \{% end %}
+                \{% for key in given.type_vars[0].keys %}
+                  \{% unless mismatch %}
+                    \{% wanted = fields[key.stringify] %}
+                    \{% if wanted.nil? %}
+                      \{% mismatch = "where({{ name }}: containing(…)) names the key '#{key}', " +
+                                     "which #{shape} has not. Remediation: name one of its " +
+                                     "keys: #{fields.keys.join(", ").id}" %}
+                    \{% else %}
+                      \{% value = given.type_vars[0][key] %}
+                      \{% kinds = (wanted.union? ? wanted.union_types : [wanted]) + [value] %}
+                      \{% kinds = kinds.map do |member|
+                           named = member.name(generic_args: false).stringify
+                           number = named =~ /\A(U?Int|Float)\d+\z/
+                           number ? "number" : (json_kinds[named] || "object")
+                         end %}
+                      \{% kind = kinds.last %}
+                      \{% kinds = kinds[0...-1] %}
+                      \{% unless kinds.includes?("any") || kind == "any" || kinds.includes?(kind) %}
+                        \{% mismatch = "where({{ name }}: containing(…)) gives '#{key}' " +
+                                       "#{value}, a JSON #{kind.id}, where #{shape}'s #{key} " +
+                                       "is #{wanted}. " +
+                                       "Remediation: pass a value of type #{wanted} for '#{key}'" %}
+                      \{% end %}
+                    \{% end %}
+                  \{% end %}
+                \{% end %}
+                \{% if mismatch %}
+                  ::{{ @type }}::{{ column[:name].camelcase.id }}DocumentMismatch(
+                    NamedTuple(\{{ mismatch }}: ::Nil)
+                  ).new
+                \{% end %}
+              \{% end %}
+            {% end %}
+            \{% unless mismatch %}
+              query
+            \{% end %}
             \{% end %}
           end
         {% end %}

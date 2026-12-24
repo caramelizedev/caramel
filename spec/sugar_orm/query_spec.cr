@@ -110,6 +110,12 @@ describe SugarORM::Query do
     nested.to_sql.should end_with(%(WHERE "price" = $1 AND "extra" @> $2::jsonb))
     nested.binds.should eq(["1", %({"tags":["a"]})] of SugarORM::Value)
     quotes.where(snapshot: containing([1, 2])).binds.should eq(["[1,2]"] of SugarORM::Value)
+    quotes.where(snapshot: not(containing({total: 3}))).to_sql
+      .should end_with(%(WHERE NOT ("snapshot" @> $1::jsonb)))
+    quotes.where(extra: not(containing({total: 3}))).to_sql
+      .should end_with(%(WHERE ("extra" @> $1::jsonb) IS NOT TRUE))
+    quotes.where(extra: not(containing({total: 3}), unknown: :drop)).to_sql
+      .should end_with(%(WHERE NOT ("extra" @> $1::jsonb)))
     hash = {"total" => 3}
     quotes.where(snapshot: containing(hash)).binds.should eq([%({"total":3})] of SugarORM::Value)
   end

@@ -8,6 +8,7 @@ module Caramel::Frappe
       "CONTRACT_MISMATCH"  => "A route parameter must bind to a field of its action's contract.",
       "N_PLUS_ONE"         => "Accessing un-preloaded relationships triggers runtime N+1 queries.",
       "NULLABLE_WHERE"     => "A keyword where argument may be nil, which would match NULL rows.",
+      "DOCUMENT_SHAPE"     => "A containing document names a key or value its field's type lacks.",
       "UNDEFINED_METHOD"   => "The receiver's type defines no such method or local variable.",
       "UNDEFINED_CONSTANT" => "No type or constant has this name here.",
       "NO_OVERLOAD"        => "No method signature accepts these arguments.",
@@ -103,6 +104,7 @@ module Caramel::Frappe
     CONTRACT = /\AContract: (.+):(\d+):(\d+)\z/
     SENTINEL = /NotLoaded\(NamedTuple\("(.+?)": Nil\)\)/
     NULLABLE = /MayBeNil\(NamedTuple\("(.+?)": Nil\)\)/
+    DOCUMENT = /DocumentMismatch\(NamedTuple\("(.+?)": Nil\)\)/
 
     # The ways a call fails to match any overload.
     OVERLOAD_FAILURES = "no overload matches|expected argument #\\d+|" \
@@ -150,6 +152,9 @@ module Caramel::Frappe
       end
       if sentinel = text.match(NULLABLE)
         return [nullable_where(sentinel[1], root, file, line, column, width)]
+      end
+      if sentinel = text.match(DOCUMENT)
+        return [sentinel_rule("DOCUMENT_SHAPE", sentinel[1], root, file, line, column, width)]
       end
 
       details = [] of String
@@ -298,6 +303,22 @@ module Caramel::Frappe
     # may be nil, … Remediation: pass a value that is never nil, or write
     # where(x: nil) …". The compiler's own "Did you mean" is about the
     # sentinel, not the query, so it is left out.
+    # A sentinel type name that reads "<statement> Remediation: <fix>", as SugarORM's
+    # DocumentMismatch does; the compiler's suggestion is about the sentinel, so it is left out.
+    private def self.sentinel_rule(code : String,
+                                   text : String,
+                                   root : String,
+                                   file : String,
+                                   line : Int32,
+                                   column : Int32,
+                                   width : Int32) : Diagnostic
+      statement, _, remediation = text.partition(" Remediation: ")
+      Diagnostic.new(code, file, line, column, statement,
+        width: width,
+        remediation: remediation.empty? ? nil : remediation,
+        source: source(root, file, line))
+    end
+
     private def self.nullable_where(text : String,
                                     root : String,
                                     file : String,

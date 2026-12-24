@@ -354,6 +354,16 @@ cases = {
     "expected argument #1 to 'containing' to be Array(T), Hash(K, V), JSON::Any or " \
     "NamedTuple(T), not Payload",
   ],
+  "compile_containing_unknown_key" => [
+    "compile_containing_unknown_key.cr:14:57",
+    "where(payload: containing(…)) names the key 'knd', which Payload has not. " \
+    "Remediation: name one of its keys: kind, tags",
+  ],
+  "compile_containing_value_kind" => [
+    "compile_containing_value_kind.cr:17:79",
+    "where(payload: containing(…)) gives 'retries' String, a JSON string, " \
+    "where Payload's retries is Int32.",
+  ],
   "compile_index_gin_unique" => [
     "compile_index_gin_unique.cr:11:5",
     "Remediation: write `index :payload, gin: true` for a jsonb field, or drop gin:.",

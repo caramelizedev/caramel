@@ -17,9 +17,24 @@ module SugarORM
   # A LIKE pattern over a String column, built by `starting_with`, `ending_with` and `containing`.
   record Text, text : String, at : Symbol, any_case : Bool
 
-  # The JSON a `jsonb` column must contain, from `containing(document)`; it holds the
-  # document's JSON text.
-  record Contains, document : String
+  # The JSON a `jsonb` column must contain, from `containing(document)`, or must not, from
+  # `not(containing(document))`: the document's JSON text. `D` is the document's type, which
+  # a keyword `where` checks against the column's type.
+  abstract struct Containment
+    abstract def document : String
+    abstract def negated? : Bool
+    abstract def unknown : Unknown
+  end
+
+  # :ditto:
+  struct Contains(D) < Containment
+    getter document : String
+    getter? negated : Bool
+    getter unknown : Unknown
+
+    def initialize(@document : String, @negated : Bool = false, @unknown : Unknown = Unknown::Keep)
+    end
+  end
 
   # The condition a keyword `where` builds for one column's argument, whichever word it was
   # written with.
@@ -54,9 +69,12 @@ module SugarORM
       ::SugarORM::Condition.text(column, value.text, value.at, value.any_case, nullable)
     end
 
-    def self.column(column : String, value : ::SugarORM::Contains,
+    def self.column(column : String, value : ::SugarORM::Containment,
                     nullable : Bool) : ::SugarORM::Condition
-      ::SugarORM::Condition.new(%("#{column}" @> ?::jsonb), [value.document] of ::SugarORM::Value)
+      sql = %("#{column}" @> ?::jsonb)
+      contains = ::SugarORM::Condition.new(sql, [value.document] of ::SugarORM::Value)
+      return contains unless value.negated?
+      contains.copy_with(nullable: nullable && value.unknown.keep?).negate
     end
 
     # The condition for a belongs_to association's keyword: its parent query, or the parents
@@ -129,6 +147,13 @@ end
 
 # The rows a parent query does not match: `where(team: not(Team.query.archived))`. A parent query
 # is typed by the schema it yields, so `Not` must hold it as that.
+# The rows whose `jsonb` column does not contain the document: `not(containing({kind: "x"}))`.
+# As for any value, a row whose document is NULL is kept unless `unknown: :drop`.
+def not(value : ::SugarORM::Contains(D), *,
+        unknown : ::SugarORM::Unknown = ::SugarORM::Unknown::Keep) forall D
+  ::SugarORM::Contains(D).new(value.document, !value.negated?, unknown)
+end
+
 def not(parent : ::SugarORM::Subquery(U), *,
         unknown : ::SugarORM::Unknown = ::SugarORM::Unknown::Keep) forall U
   ::SugarORM::Not(::SugarORM::Subquery(U)).new(parent, unknown)
@@ -167,21 +192,21 @@ end
 # `where(payload: containing({kind: "refund"}))`. The document names only the keys to match,
 # so it is a NamedTuple, a Hash, an Array or a `JSON::Any`, not a record, whose JSON holds
 # every field. A class's own `containing` wins inside that class.
-def containing(document : NamedTuple) : ::SugarORM::Contains
-  ::SugarORM::Contains.new(document.to_json)
+def containing(document : NamedTuple)
+  ::SugarORM::Contains(typeof(document)).new(document.to_json)
 end
 
 # :ditto:
-def containing(document : Hash) : ::SugarORM::Contains
-  ::SugarORM::Contains.new(document.to_json)
+def containing(document : Hash)
+  ::SugarORM::Contains(typeof(document)).new(document.to_json)
 end
 
 # :ditto:
-def containing(document : Array) : ::SugarORM::Contains
-  ::SugarORM::Contains.new(document.to_json)
+def containing(document : Array)
+  ::SugarORM::Contains(typeof(document)).new(document.to_json)
 end
 
 # :ditto:
-def containing(document : ::JSON::Any) : ::SugarORM::Contains
-  ::SugarORM::Contains.new(document.to_json)
+def containing(document : ::JSON::Any)
+  ::SugarORM::Contains(typeof(document)).new(document.to_json)
 end

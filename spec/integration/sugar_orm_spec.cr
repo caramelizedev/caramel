@@ -1166,6 +1166,11 @@ describe "SugarORM with PostgreSQL" do
       quotes.where(notes: containing({flag: true})).to_a.map(&.id).should eq([rows[0].id])
       quotes.where(notes: containing(Hash(String, String).new)).count.should eq(1)
       quotes.where(notes: nil).count.should eq(2)
+      # not keeps the rows whose document is NULL, unless unknown: :drop.
+      quotes.where(notes: not(containing({flag: true}))).count.should eq(2)
+      quotes.where(notes: not(containing({flag: true}), unknown: :drop)).count.should eq(0)
+      quotes.where(snapshot: not(containing({history: [{state: "late"}]}))).to_a.map(&.id)
+        .should eq([rows[1].id])
 
       # A joined parent's columns are renamed inside its subquery, so meta names one column.
       ledger = SugarSpec::Ledger.create!(meta: JSON.parse(%({"kind": "refund"})))
