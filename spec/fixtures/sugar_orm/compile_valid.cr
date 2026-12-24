@@ -50,6 +50,9 @@ def exercise(db : DB::Database)
   Team.query.group_count(:archived)
   User.query.each_batch(100) { |batch| batch.map(&.email) }
   User.query.page(10, after: 5_i64, direction: :desc).records.map(&.email)
+  newest = Team.query.page(10, by: :created_at, direction: :desc)
+  Team.query.page(10, by: :created_at, after: newest.after, direction: :desc).records.map(&.name)
+  User.query.page(db, 10, by: :email, after: {"a@b.c", 5_i64}).after.try(&.[0].upcase)
   SugarORM::Repo.transaction(retries: 2) { SugarORM::Repo.exec("SELECT 1") }
 
   SugarORM::Repo.transaction do

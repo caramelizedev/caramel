@@ -285,9 +285,19 @@ module SugarORM
     # All matching records: `Array(T)`, or `Array(Loaded(T, L))` once preloaded.
     # Each preloaded association costs exactly one extra query.
     def to_a
+      __sugar_with_preloads(__sugar_rows)
+    end
+
+    # The rows this query reads, without its preloads; public for `page` only, which reads one
+    # row more than it returns and preloads only the rows it keeps.
+    def __sugar_rows : Array(T)
       refuse_lock_with_joins
       refuse_lock_outside_transaction
-      records = ::SugarORM::Repo.query_all(to_sql, binds) { |rows| T.from_row(rows) }
+      ::SugarORM::Repo.query_all(to_sql, binds) { |rows| T.from_row(rows) }
+    end
+
+    # *records* with this query's preloads loaded, or *records* itself when it has none.
+    private def __sugar_with_preloads(records : Array(T))
       {% if P.keys.empty? %}
         records
       {% else %}
@@ -443,11 +453,37 @@ module SugarORM
       unless direction.in?(:asc, :desc)
         raise ArgumentError.new("page direction must be :asc or :desc, not #{direction.inspect}")
       end
-      records = keyset(after, direction, size + 1).to_a
-      more = records.size > size
-      records = records.first(size)
-      cursor = more ? records.last.__sugar_primary_value : nil
+      rows = keyset(after, direction, size + 1).__sugar_rows
+      kept = rows.first(size)
+      cursor = rows.size > size ? kept.last.__sugar_primary_value : nil
+      records = __sugar_with_preloads(kept)
       ::SugarORM::Page(typeof(records.first), T::PrimaryKey).new(records, cursor)
+    end
+
+    # The rows of one page in the order of *column*, then the primary key, past the cursor
+    # *after* (its column's stored value and its key), one row more than *size* so the caller
+    # sees whether another page follows, and without preloads; public for the generated
+    # `page(by:)` only.
+    def __sugar_page_by(column : String,
+                        after : Array(Value)?,
+                        direction : Symbol,
+                        size : Int32) : Array(T)
+      refuse_keyset("page", size, "#{column} and the primary key")
+      unless direction.in?(:asc, :desc)
+        raise ArgumentError.new("page direction must be :asc or :desc, not #{direction.inspect}")
+      end
+      table = T.__sugar_quoted_table
+      key = %(#{table}."#{T.__sugar_primary_key}")
+      field = %(#{table}."#{column}")
+      conditions = @clauses.conditions
+      if after
+        operator = direction == :asc ? ">" : "<"
+        conditions += [::SugarORM::Condition.new("(#{field}, #{key}) #{operator} (?, ?)", after)]
+      end
+      sql = direction_sql(direction)
+      orders = ["#{field} #{sql}", "#{key} #{sql}"]
+      clauses = @clauses.copy_with(conditions: conditions, orders: orders, limit: size + 1)
+      self.class.new(clauses, @preloads).__sugar_rows
     end
 
     # The condition keyword `where` adds for a belongs_to parent query; public for that call only.
@@ -804,10 +840,12 @@ module SugarORM
 
     # What `each_batch` and `page` refuse: a query that already orders or limits, and a size
     # that reads no row.
-    private def refuse_keyset(terminal : String, size : Int32) : Nil
+    private def refuse_keyset(terminal : String,
+                              size : Int32,
+                              order : String = "the primary key") : Nil
       unless @clauses.orders.empty? && @clauses.limit.nil? && @clauses.offset.nil?
         raise ArgumentError.new(
-          "#{terminal} orders by the primary key and sets its own limit; " \
+          "#{terminal} orders by #{order} and sets its own limit; " \
           "remove order_by, limit and offset from this query"
         )
       end
@@ -817,7 +855,7 @@ module SugarORM
     # This query past the cursor *after* (`>` ascending, `<` descending) in primary-key order,
     # limited to *count* rows.
     private def keyset(after : T::PrimaryKey?, direction : Symbol, count : Int32) : self
-      key = %("#{T.__sugar_primary_key}")
+      key = %(#{T.__sugar_quoted_table}."#{T.__sugar_primary_key}")
       conditions = @clauses.conditions
       if after
         operator = direction == :asc ? ">" : "<"

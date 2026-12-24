@@ -333,6 +333,20 @@ cases = {
     "Counter already has the version field 'lock_version'.",
     "Remediation: keep a single `version: true` field.",
   ],
+  "compile_page_by_nullable" => [
+    "compile_page_by_nullable.cr:3:12",
+    "no overload matches 'Team::QueryOf(NamedTuple())#page' with types Int32, by: Symbol",
+    "by : ::Team::PageByName",
+  ],
+  "compile_page_by_cursor_type" => [
+    "compile_page_by_cursor_type.cr:3:12",
+    "after: Tuple(Int32, Int64)",
+    "after : ::Tuple(::String, ::User::PrimaryKey) | ::Nil = nil",
+  ],
+  "compile_page_by_unordered_codec" => [
+    "compile_page_by_unordered_codec.cr:14:13",
+    "no overload matches 'Panel::QueryOf(NamedTuple())#page' with types Int32, by: Symbol",
+  ],
   "compile_lock_positional_wait" => [
     "compile_lock_positional_wait.cr:3:12",
     "wrong number of arguments for 'Team::QueryOf(NamedTuple())#lock' (given 2, expected 0..1)",

@@ -41,6 +41,8 @@ module TenancySpec
       tenant account : Account
       field name : String
       has_many books : Book
+      # The tenant column first serves a page by name within the tenant.
+      index :account_id, :name, :id
     end
   end
 
