@@ -1762,25 +1762,25 @@ module SugarORM
           {% camel = column[:name].camelcase.id %}
           {% cursor = "::Tuple(#{column[:type].id}, ::#{@type}::PrimaryKey)".id %}
           # One page of *size* rows in the order of {{ column[:name].id }}, then the primary key,
-          # after the row the cursor *after* names (the `after` of the page before), ascending or
-          # `direction: :desc`. The cursor is the last row's {{ column[:name].id }} and key.
+          # ascending or `direction: :desc`: the rows after the cursor *after*, or just before the
+          # cursor *before*, each the `after` or `before` of another page. A cursor is a row's
+          # {{ column[:name].id }} and key.
           def page(size : ::Int32,
                    *,
                    by : ::{{ @type }}::PageBy{{ camel }},
                    after : {{ cursor }}? = nil,
+                   before : {{ cursor }}? = nil,
                    direction : ::Symbol = :asc)
-            stored = after.try do |cursor|
+            stored = ->(cursor : {{ cursor }}) do
               [
                 ::{{ @type }}.__sugar_encode_{{ column[:name].id }}(cursor[0]),
                 cursor[1],
               ] of ::SugarORM::Value
             end
-            rows = __sugar_page_by({{ column[:name] }}, stored, direction, size)
-            kept = rows.first(size)
-            last = kept.last if rows.size > size
-            next_cursor = last ? {last.{{ column[:name].id }}, last.__sugar_primary_value} : nil
-            records = __sugar_with_preloads(kept)
-            ::SugarORM::Page(typeof(records.first), {{ cursor }}).new(records, next_cursor)
+            __sugar_page([{{ column[:name] }}], after.try(&stored), before.try(&stored),
+              direction, size) do |row|
+              {row.{{ column[:name].id }}, row.__sugar_primary_value}
+            end
           end
 
           def page(db : ::SugarORM::Handle,
@@ -1788,8 +1788,11 @@ module SugarORM
                    *,
                    by : ::{{ @type }}::PageBy{{ camel }},
                    after : {{ cursor }}? = nil,
+                   before : {{ cursor }}? = nil,
                    direction : ::Symbol = :asc)
-            ::SugarORM::Repo.using(db) { page(size, by: by, after: after, direction: direction) }
+            ::SugarORM::Repo.using(db) do
+              page(size, by: by, after: after, before: before, direction: direction)
+            end
           end
         {% end %}
       end

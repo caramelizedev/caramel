@@ -134,13 +134,74 @@ module SugarORM
     end
   end
 
-  # One page of a keyset read: `after` is the cursor for the next page, nil on the last,
-  # a primary key of type `K`.
+  # One page of a keyset read, in the page's order. `after` is the cursor of the next page,
+  # nil on the last; `before` is the cursor of the page before it, nil on the first. A
+  # cursor is a primary key, or a field's value and a key, of type `K`.
   struct Page(R, K)
+    include Enumerable(R)
+
     getter records : Array(R)
     getter after : K?
+    getter before : K?
 
-    def initialize(@records : Array(R), @after : K?)
+    def initialize(@records : Array(R), @after : K?, @before : K? = nil)
+    end
+
+    def each(& : R ->) : Nil
+      @records.each { |record| yield record }
+    end
+
+    def size : Int32
+      @records.size
+    end
+
+    def empty? : Bool
+      @records.empty?
+    end
+
+    # Whether another page follows this one.
+    def more? : Bool
+      !@after.nil?
+    end
+
+    # Whether a page comes before this one.
+    def earlier? : Bool
+      !@before.nil?
+    end
+
+    # The query parameters of the next page: `{"after" => key}`, or for a page by a field
+    # `{"after" => value, "after_key" => key}`; empty on the last page. A `Time` keeps the
+    # microseconds PostgreSQL stores. A contract reads them with `cursor after : …`.
+    def after_params(name : String = "after") : Hash(String, String)
+      Page.params(name, @after)
+    end
+
+    # The query parameters of the page before this one, as `after_params` writes them.
+    def before_params(name : String = "before") : Hash(String, String)
+      Page.params(name, @before)
+    end
+
+    # :nodoc:
+    def self.params(name : String, cursor : Nil) : Hash(String, String)
+      {} of String => String
+    end
+
+    # :nodoc:
+    def self.params(name : String, cursor : Tuple(V, W)) : Hash(String, String) forall V, W
+      {name => param(cursor[0]), "#{name}_key" => param(cursor[1])}
+    end
+
+    # :nodoc:
+    def self.params(name : String, cursor) : Hash(String, String)
+      {name => param(cursor)}
+    end
+
+    private def self.param(value : Time) : String
+      value.to_rfc3339(fraction_digits: 6)
+    end
+
+    private def self.param(value) : String
+      value.to_s
     end
   end
 
@@ -445,45 +506,47 @@ module SugarORM
       end
     end
 
-    # One page of *size* rows in primary-key order, after the row *after* names (the cursor
-    # a page returned), ascending or `direction: :desc`. `after` of the result is the cursor
-    # of the next page, nil on the last.
-    def page(size : Int32, after : T::PrimaryKey? = nil, direction : Symbol = :asc)
-      refuse_keyset("page", size)
-      unless direction.in?(:asc, :desc)
-        raise ArgumentError.new("page direction must be :asc or :desc, not #{direction.inspect}")
-      end
-      rows = keyset(after, direction, size + 1).__sugar_rows
-      kept = rows.first(size)
-      cursor = rows.size > size ? kept.last.__sugar_primary_value : nil
-      records = __sugar_with_preloads(kept)
-      ::SugarORM::Page(typeof(records.first), T::PrimaryKey).new(records, cursor)
+    # One page of *size* rows in primary-key order, ascending or `direction: :desc`: the rows
+    # after the row *after* names, or the rows just before the row *before* names, each the
+    # cursor a page returned. `after` of the result is the cursor of the next page, nil on the
+    # last, and `before` the cursor of the page before it, nil on the first.
+    def page(size : Int32,
+             after : T::PrimaryKey? = nil,
+             direction : Symbol = :asc,
+             *,
+             before : T::PrimaryKey? = nil)
+      after_key = after.try { |key| [key] of Value }
+      before_key = before.try { |key| [key] of Value }
+      __sugar_page([] of String, after_key, before_key, direction, size, &.__sugar_primary_value)
     end
 
-    # The rows of one page in the order of *column*, then the primary key, past the cursor
-    # *after* (its column's stored value and its key), one row more than *size* so the caller
-    # sees whether another page follows, and without preloads; public for the generated
-    # `page(by:)` only.
-    def __sugar_page_by(column : String,
-                        after : Array(Value)?,
-                        direction : Symbol,
-                        size : Int32) : Array(T)
-      refuse_keyset("page", size, "#{column} and the primary key")
+    # One page in the order of *columns*, then the primary key, past the cursor *after* or just
+    # before the cursor *before* (the stored values of *columns* and the key), with its
+    # preloads; the block makes a row's cursor. Public for the generated `page(by:)` only.
+    def __sugar_page(columns : Array(String),
+                     after : Array(Value)?,
+                     before : Array(Value)?,
+                     direction : Symbol,
+                     size : Int32,
+                     & : T -> K) forall K
+      order = columns.empty? ? "the primary key" : "#{columns.join(", ")} and the primary key"
+      refuse_keyset("page", size, order)
       unless direction.in?(:asc, :desc)
         raise ArgumentError.new("page direction must be :asc or :desc, not #{direction.inspect}")
       end
-      table = T.__sugar_quoted_table
-      key = %(#{table}."#{T.__sugar_primary_key}")
-      field = %(#{table}."#{column}")
-      conditions = @clauses.conditions
-      if after
-        operator = direction == :asc ? ">" : "<"
-        conditions += [::SugarORM::Condition.new("(#{field}, #{key}) #{operator} (?, ?)", after)]
-      end
-      sql = direction_sql(direction)
-      orders = ["#{field} #{sql}", "#{key} #{sql}"]
-      clauses = @clauses.copy_with(conditions: conditions, orders: orders, limit: size + 1)
-      self.class.new(clauses, @preloads).__sugar_rows
+      raise ArgumentError.new("page takes after: or before:, not both") if after && before
+      backward = !before.nil?
+      reading = backward ? (direction == :asc ? :desc : :asc) : direction
+      rows = keyset_rows(columns, before || after, reading, size + 1)
+      kept = rows.first(size)
+      kept.reverse! if backward
+      more = rows.size > size
+      last = kept.last? if backward || more
+      first = kept.first? if (backward && more) || (!backward && after)
+      records = __sugar_with_preloads(kept)
+      next_cursor = last.try { |row| yield row }
+      previous_cursor = first.try { |row| yield row }
+      ::SugarORM::Page(typeof(records.first), K).new(records, next_cursor, previous_cursor)
     end
 
     # The condition keyword `where` adds for a belongs_to parent query; public for that call only.
@@ -690,8 +753,10 @@ module SugarORM
     def page(db : ::SugarORM::Handle,
              size : Int32,
              after : T::PrimaryKey? = nil,
-             direction : Symbol = :asc)
-      ::SugarORM::Repo.using(db) { page(size, after, direction) }
+             direction : Symbol = :asc,
+             *,
+             before : T::PrimaryKey? = nil)
+      ::SugarORM::Repo.using(db) { page(size, after, direction, before: before) }
     end
 
     # `Team::Query.where(...)` and friends start from an empty query.
@@ -729,15 +794,21 @@ module SugarORM
       new.each_batch(db, size) { |batch| yield batch }
     end
 
-    def self.page(size : Int32, after : T::PrimaryKey? = nil, direction : Symbol = :asc)
-      new.page(size, after, direction)
+    def self.page(size : Int32,
+                  after : T::PrimaryKey? = nil,
+                  direction : Symbol = :asc,
+                  *,
+                  before : T::PrimaryKey? = nil)
+      new.page(size, after, direction, before: before)
     end
 
     def self.page(db : ::SugarORM::Handle,
                   size : Int32,
                   after : T::PrimaryKey? = nil,
-                  direction : Symbol = :asc)
-      new.page(db, size, after, direction)
+                  direction : Symbol = :asc,
+                  *,
+                  before : T::PrimaryKey? = nil)
+      new.page(db, size, after, direction, before: before)
     end
 
     def self.limit(count : Int32)
@@ -850,6 +921,30 @@ module SugarORM
         )
       end
       raise ArgumentError.new("#{terminal} takes a size of at least 1") if size < 1
+    end
+
+    # The rows past *cursor* (`>` ascending, `<` descending) in the order of *columns*, then
+    # the primary key, both in *direction*, at most *count* of them and without preloads. A
+    # row value compares several columns at once, so one btree index on them all serves it.
+    private def keyset_rows(columns : Array(String),
+                            cursor : Array(Value)?,
+                            direction : Symbol,
+                            count : Int32) : Array(T)
+      table = T.__sugar_quoted_table
+      names = (columns + [T.__sugar_primary_key]).map { |column| %(#{table}."#{column}") }
+      conditions = @clauses.conditions
+      if cursor
+        operator = direction == :asc ? ">" : "<"
+        sql = if names.size == 1
+                "#{names[0]} #{operator} ?"
+              else
+                "(#{names.join(", ")}) #{operator} (#{Array.new(names.size, "?").join(", ")})"
+              end
+        conditions += [::SugarORM::Condition.new(sql, cursor)]
+      end
+      orders = names.map { |name| "#{name} #{direction_sql(direction)}" }
+      clauses = @clauses.copy_with(conditions: conditions, orders: orders, limit: count)
+      self.class.new(clauses, @preloads).__sugar_rows
     end
 
     # This query past the cursor *after* (`>` ascending, `<` descending) in primary-key order,
