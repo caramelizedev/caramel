@@ -1,0 +1,13 @@
+In spec/fixtures/sugar_orm/check_contains_index.cr:18:15
+
+ 18 | Event.query.where(payload: containing({kind: "refund"})).to_a
+                  ^----
+Warning: Deprecated Event::QueryOf(NamedTuple())#where. CONTAINS_INDEX no GIN index of events holds payload, so containing reads every row. Remediation: add `index :payload, gin: true` to Event's schema.
+
+In spec/fixtures/sugar_orm/check_contains_index.cr:19:16
+
+ 19 | Event::Query.where(id: 1_i64, payload: not(containing({kind: "sale"}))).to_a
+                   ^----
+Warning: Deprecated Event::QueryOf(NamedTuple()).where. CONTAINS_INDEX no GIN index of events holds payload, so containing reads every row. Remediation: add `index :payload, gin: true` to Event's schema.
+
+A total of 2 warnings were found.

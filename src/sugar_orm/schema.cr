@@ -1095,6 +1095,24 @@ module SugarORM
         {% end %}
       end
 
+      # The fields `page(by:)` orders by: never nil, not the key, and ordered as their values
+      # are. A codec field qualifies when its codec is ORDERABLE.
+      {% pageable = columns.select do |column|
+           kept = !column[:nullable] && !column[:primary]
+           ordered = column[:codec] ? column[:orderable] : (
+             %w(Int32 Int64 UUID Float64 Time String).includes?(column[:scalar]) ||
+             column[:references]
+           )
+           kept && ordered
+         end %}
+      {% for column in pageable %}
+        # The one value `page(by: :{{ column[:name].id }})` takes, so each field's page has its
+        # own cursor type.
+        enum PageBy{{ column[:name].camelcase.id }}
+          {{ column[:name].camelcase.id }}
+        end
+      {% end %}
+
       {% nullable = columns.select { |column| column[:nullable] } %}
 
       {% for column in nullable %}
@@ -1576,7 +1594,8 @@ module SugarORM
              "#{association[:name].id} : #{query.id} | ::SugarORM::Not(#{subquery.id}) | " +
                "#{unset.id}"
            end %}
-        {% signature = (signature + parent_params + child_params).join(", ") %}
+        {% parameters = signature + parent_params + child_params %}
+        {% signature = parameters.join(", ") %}
         {% where_names = columns.map(&.[:name]) + (parents + children).map(&.[:name]) %}
         {% where_forwarded = where_names.map { |name| "#{name.id}: #{name.id}" } %}
 
@@ -1584,7 +1603,43 @@ module SugarORM
         # value, an Array (= ANY), a Range, or the literal `nil` (IS NULL). A
         # value that may be nil is refused: it would match the NULL rows
         # whenever it happened to be nil.
+        # A containable column that no GIN index serves. Under `-D caramel_check`, which
+        # `frappe check` defines, a `where` that passes it `containing` or `not(containing)`
+        # resolves to an overload marked deprecated, so the compiler warns at the caller's line.
+        {% unserved = columns.select do |column|
+             column[:containable] && !indexes.any? do |index|
+               index[:gin] && !index[:where] && index[:columns] == [column[:name]]
+             end
+           end %}
+        {% if flag?(:caramel_check) %}
+          {% for column in unserved %}
+            {% own = "#{column[:name].id} : " %}
+            {% required = parameters.map do |parameter|
+                 parameter.starts_with?(own) ? own + "::SugarORM::Containment" : parameter
+               end %}
+            {% hint = "CONTAINS_INDEX no GIN index of #{table.id} holds #{column[:name].id}, " +
+                      "so containing reads every row. Remediation: add " +
+                      "`index :#{column[:name].id}, gin: true` to #{@type}'s schema." %}
+            @[Deprecated({{ hint }})]
+            def where(*, {{ required.join(", ").id }})
+              __sugar_keywords({{ where_forwarded.join(", ").id }})
+            end
+
+            @[Deprecated({{ hint }})]
+            def self.where(*, {{ required.join(", ").id }})
+              new.__sugar_keywords({{ where_forwarded.join(", ").id }})
+            end
+          {% end %}
+        {% end %}
+
+        # Overloads with equal restrictions resolve in the order they are defined, so this one
+        # follows the deprecated ones above.
         def where(*, {{ signature.id }})
+          __sugar_keywords({{ where_forwarded.join(", ").id }})
+        end
+
+        # The conditions of keyword `where`; public for `where` and its class form only.
+        def __sugar_keywords(*, {{ signature.id }})
           __sugar_conditions = [] of ::SugarORM::Condition
           {% for column in columns %}
             {% value = "::#{@type}.__sugar_encode_#{column[:name].id}(#{column[:name].id})" %}
@@ -1643,7 +1698,7 @@ module SugarORM
         end
 
         def self.where(*, {{ signature.id }})
-          new.where({{ where_forwarded.join(", ").id }})
+          new.__sugar_keywords({{ where_forwarded.join(", ").id }})
         end
 
         {% settable = columns.reject do |column|
@@ -1867,6 +1922,73 @@ module SugarORM
               )
             end
           {% end %}
+        {% end %}
+
+        {% for column in pageable %}
+          {% camel = column[:name].camelcase.id %}
+          {% cursor = "::Tuple(#{column[:type].id}, ::#{@type}::PrimaryKey)".id %}
+          {% key_name = primary[0] %}
+          {% wanted = [column[:name], key_name] %}
+          {% wanted = [tenant[:column]] + wanted if tenant %}
+          # An index that starts with the tenant column, the field and the key serves the page;
+          # so does a unique index of the field alone, where no two rows tie.
+          {% served = indexes.any? do |index|
+               leads = index[:columns][0...wanted.size] == wanted
+               alone = !tenant && index[:unique] && index[:columns] == [column[:name]]
+               !index[:where] && (leads || alone)
+             end %}
+          {% line = "index " + wanted.map { |name| ":#{name.id}" }.join(", ") %}
+          # One page of *size* rows in the order of {{ column[:name].id }}, then the primary key,
+          # ascending or `direction: :desc`: the rows after the cursor *after*, or just before the
+          # cursor *before*, each the `after` or `before` of another page. A cursor is a row's
+          # {{ column[:name].id }} and key.
+          {% if flag?(:caramel_check) && !served %}
+            # `frappe check` defines caramel_check and reports this at each caller's line.
+            @[Deprecated({{ "PAGE_INDEX no index of #{table.id} starts with " +
+                              wanted.join(", ") + ", so each page sorts the rows it reads. " +
+                              "Remediation: add `#{line.id}` to #{@type}'s schema." }})]
+          {% end %}
+          def page(size : ::Int32,
+                   *,
+                   by : ::{{ @type }}::PageBy{{ camel }},
+                   after : {{ cursor }}? = nil,
+                   before : {{ cursor }}? = nil,
+                   direction : ::Symbol = :asc)
+            __sugar_page_{{ column[:name].id }}(size, after, before, direction)
+          end
+
+          {% if flag?(:caramel_check) && !served %}
+            @[Deprecated({{ "PAGE_INDEX no index of #{table.id} starts with " +
+                              wanted.join(", ") + ", so each page sorts the rows it reads. " +
+                              "Remediation: add `#{line.id}` to #{@type}'s schema." }})]
+          {% end %}
+          def page(db : ::SugarORM::Handle,
+                   size : ::Int32,
+                   *,
+                   by : ::{{ @type }}::PageBy{{ camel }},
+                   after : {{ cursor }}? = nil,
+                   before : {{ cursor }}? = nil,
+                   direction : ::Symbol = :asc)
+            ::SugarORM::Repo.using(db) do
+              __sugar_page_{{ column[:name].id }}(size, after, before, direction)
+            end
+          end
+
+          private def __sugar_page_{{ column[:name].id }}(size : ::Int32,
+                                                          after : {{ cursor }}?,
+                                                          before : {{ cursor }}?,
+                                                          direction : ::Symbol)
+            stored = ->(cursor : {{ cursor }}) do
+              [
+                ::{{ @type }}.__sugar_encode_{{ column[:name].id }}(cursor[0]),
+                cursor[1],
+              ] of ::SugarORM::Value
+            end
+            __sugar_page([{{ column[:name] }}], after.try(&stored), before.try(&stored),
+              direction, size) do |row|
+              {row.{{ column[:name].id }}, row.__sugar_primary_value}
+            end
+          end
         {% end %}
       end
 

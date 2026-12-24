@@ -9,6 +9,8 @@ module Caramel::Frappe
       "N_PLUS_ONE"         => "Accessing un-preloaded relationships triggers runtime N+1 queries.",
       "NULLABLE_WHERE"     => "A keyword where argument may be nil, which would match NULL rows.",
       "DOCUMENT_SHAPE"     => "A containing document names a key or value its field's type lacks.",
+      "PAGE_INDEX"         => "A page by a field reads no index in its order, so it sorts rows.",
+      "CONTAINS_INDEX"     => "A containing reads no GIN index, so it reads every row.",
       "UNDEFINED_METHOD"   => "The receiver's type defines no such method or local variable.",
       "UNDEFINED_CONSTANT" => "No type or constant has this name here.",
       "NO_OVERLOAD"        => "No method signature accepts these arguments.",
@@ -29,8 +31,11 @@ module Caramel::Frappe
     getter missing : String?
     getter patch : String?
     getter source : String?
+    # A warning is printed and the command still succeeds.
+    getter? warning : Bool
 
     def initialize(@code, @file, @line, @column, @message, *,
+                   @warning = false,
                    @width = 1,
                    @details = [] of String,
                    @remediation = nil,
@@ -60,7 +65,8 @@ module Caramel::Frappe
       elsif remediation = @remediation
         fields << {"FIX", remediation}
       end
-      MRDP.write(io, @status ? "#{@code}:#{@status}" : @code, location, fields)
+      MRDP.write(io, @status ? "#{@code}:#{@status}" : @code, location, fields,
+        kind: @warning ? "WARN" : "ERR")
     end
 
     # Mode A: the source line boxed with its file and line, a
@@ -79,7 +85,8 @@ module Caramel::Frappe
         io << "  " << bar << "  " << number << ' ' << bar << ' ' << text << '\n'
         gutter = " " * number.size
         io << "  " << bar << "  " << gutter << ' ' << bar << ' ' << " " * start
-        io << paint.call(carets, "1;31") << ' ' << paint.call(@message, "1") << '\n'
+        io << paint.call(carets, @warning ? "1;33" : "1;31") << ' ' << paint.call(@message, "1")
+        io << '\n'
       else
         io << "  " << bar << "  " << paint.call(@message, "1") << '\n'
       end
@@ -115,6 +122,32 @@ module Caramel::Frappe
     UNDEFINED_METHOD   = /\Aundefined (?:local variable or )?method /
     NO_OVERLOAD        = /\A(?:#{OVERLOAD_FAILURES})/
     PARSER             = /\A(?:expecting |unexpected |unterminated |invalid )/
+
+    # A SugarORM hint the compiler prints as a deprecation warning under `-D caramel_check`:
+    # `Warning: Deprecated T::QueryOf(…)#page. PAGE_INDEX <message> Remediation: <fix>`.
+    HINT = /\AWarning: Deprecated \S+\. ([A-Z_]+) (.+?)(?: Remediation: (.+))?\z/
+
+    # The hints in output that compiled: one warning for each caller's line, each located at
+    # the frame above it.
+    def self.warnings(output : String, root : String) : Array(Diagnostic)
+      lines = output.gsub(/\e\[[0-9;]*m/, "").lines.map(&.rstrip)
+      found = [] of Diagnostic
+      lines.each_with_index do |text, index|
+        hint = text.match(HINT) || next
+        next unless Diagnostic::SUMMARIES.has_key?(hint[1])
+        frame = (0...index).reverse_each.find { |above| lines[above].matches?(FRAME) } || next
+        match = lines[frame].match!(FRAME)
+        file, line, column = relative(match[1], root), match[2].to_i, match[3].to_i
+        caret = lines[(frame + 1)...index].find(&.matches?(/\A\s*\^[-~]*\s*\z/))
+        next if found.any? { |seen| seen.location == "#{file}:#{line}:#{column}" }
+        found << Diagnostic.new(hint[1], file, line, column, hint[2],
+          warning: true,
+          width: caret ? caret.strip.size : 1,
+          remediation: hint[3]?,
+          source: source(root, file, line))
+      end
+      found
+    end
 
     # `root` is the compiler's working directory; paths under it are shown
     # relative to it. `entrypoint` locates errors that name no file.

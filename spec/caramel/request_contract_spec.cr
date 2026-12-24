@@ -51,6 +51,11 @@ struct EvenContract < Caramel::RequestContract
   field counts : Array(EvenCount), max: 3
 end
 
+struct FeedContract < Caramel::RequestContract
+  cursor after : {Time, Int64}
+  cursor before : {String, UUID}
+end
+
 private def input(body : String,
                   method = "POST",
                   path = "/teams",
@@ -68,6 +73,30 @@ private def json_input(body : String,
 end
 
 describe Caramel::RequestContract do
+  it "binds a cursor's two values together, or neither, from what a page writes" do
+    at = Time.utc(2026, 5, 1, 12, 0, 0, nanosecond: 123_456_000)
+    id = UUID.new("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b")
+    page = SugarORM::Page(String, {Time, Int64}).new(["a"], {at, 42_i64})
+    query = URI::Params.encode(page.after_params)
+    query.should eq("after=2026-05-01T12%3A00%3A00.123456Z&after_key=42")
+    both = FeedContract.parse(input("", "GET", "/feed?#{query}&before=bo&before_key=#{id}"))
+    both.valid?.should be_true
+    both.after.should eq({at, 42_i64})
+    both.before.should eq({"bo", id})
+
+    neither = FeedContract.parse(input("", "GET", "/feed"))
+    neither.valid?.should be_true
+    neither.after.should be_nil
+    neither.before.should be_nil
+
+    halves = FeedContract.parse(input("", "GET", "/feed?after=#{at.to_rfc3339}&before_key=#{id}"))
+    halves.errors.should eq({"after_key" => ["is required"], "before" => ["is required"]})
+    halves.after.should be_nil
+
+    wrong = FeedContract.parse(input("", "GET", "/feed?after=soon&after_key=42"))
+    wrong.errors.should eq({"after" => ["must be a valid Time"]})
+  end
+
   it "binds a JSON object whose members have their fields' JSON types" do
     contract = ScalarContract.parse(json_input(<<-JSON))
       {
