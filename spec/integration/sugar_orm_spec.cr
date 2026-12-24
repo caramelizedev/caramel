@@ -101,7 +101,25 @@ module SugarSpec
       field rate : Rate, codec: RateCodec
       field fee : Rate?, codec: RateCodec
       field snapshot : Snapshot, codec: SugarORM::JSONB(Snapshot)
+      field notes : JSON::Any?, codec: SugarORM::JSONB(JSON::Any)
       index :snapshot, gin: true
+    end
+  end
+
+  # A ledger and its entries both have a jsonb meta, so a join holds two columns of one name.
+  struct Ledger < SugarORM::Schema
+    schema "sugar_ledgers" do
+      field id : Int64, primary: true
+      field meta : JSON::Any, codec: SugarORM::JSONB(JSON::Any)
+      has_many entries : Entry
+    end
+  end
+
+  struct Entry < SugarORM::Schema
+    schema "sugar_entries" do
+      field id : Int64, primary: true
+      field meta : JSON::Any, codec: SugarORM::JSONB(JSON::Any)
+      belongs_to ledger : Ledger
     end
   end
 
@@ -263,12 +281,15 @@ module SugarSpec
       owner.exec(profiles)
       quotes = "CREATE TABLE sugar_quotes (" \
                "id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, " \
-               "rate numeric(30,10) NOT NULL, fee numeric(30,10), snapshot jsonb NOT NULL)"
+               "rate numeric(30,10) NOT NULL, fee numeric(30,10), snapshot jsonb NOT NULL, " \
+               "notes jsonb)"
       owner.exec(quotes)
       SugarSpec::Quote.__sugar_table.indexes.each do |index|
         add = SugarORM::Differ::AddIndex.new("sugar_quotes", index, concurrently: false)
         owner.exec(SugarORM::DDL.render(add))
       end
+      owner.exec(SugarORM::DDL.create_table(SugarSpec::Ledger.__sugar_table))
+      owner.exec(SugarORM::DDL.create_table(SugarSpec::Entry.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Deadline.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Shelf.__sugar_table))
       owner.exec(SugarORM::DDL.create_table(SugarSpec::Parcel.__sugar_table))
@@ -286,16 +307,18 @@ module SugarSpec
       end
       tables = "sugar_teams, sugar_users, sugar_profiles, sugar_quotes, sugar_shelves, " \
                "sugar_sales, sugar_deadlines, sugar_parcels, sugar_categories, sugar_notes, " \
-               "sugar_logins"
+               "sugar_logins, sugar_ledgers, sugar_entries"
       sequences = "sugar_teams_id_seq, sugar_users_id_seq, sugar_profiles_id_seq, " \
                   "sugar_quotes_id_seq, sugar_shelves_id_seq, sugar_sales_id_seq, " \
                   "sugar_deadlines_id_seq, sugar_parcels_id_seq, sugar_categories_id_seq, " \
-                  "sugar_notes_id_seq, sugar_logins_id_seq"
+                  "sugar_notes_id_seq, sugar_logins_id_seq, sugar_ledgers_id_seq, " \
+                  "sugar_entries_id_seq"
       owner.exec("GRANT SELECT, INSERT, UPDATE, DELETE ON #{tables} TO caramel_model_spec")
       owner.exec("GRANT USAGE, SELECT ON SEQUENCE #{sequences} TO caramel_model_spec")
       yield owner, runtime
     ensure
-      owner.exec("DROP TABLE IF EXISTS sugar_logins, sugar_notes, sugar_categories, " \
+      owner.exec("DROP TABLE IF EXISTS sugar_entries, sugar_ledgers, sugar_logins, sugar_notes, " \
+                 "sugar_categories, " \
                  "sugar_parcels, sugar_deadlines, sugar_sales, sugar_shelves, sugar_quotes, " \
                  "sugar_profiles, sugar_users, sugar_teams")
       runtime.close
@@ -1137,6 +1160,19 @@ describe "SugarORM with PostgreSQL" do
       quotes.where(snapshot: containing({label: "second"})).count.should eq(1)
       quotes.where(snapshot: containing({label: "fourth"})).count.should eq(0)
       quotes.where(snapshot: containing(JSON.parse(%({"history": []})))).count.should eq(3)
+
+      # A NULL document contains nothing, not even an empty object.
+      rows[0].update!(notes: JSON.parse(%({"flag": true})))
+      quotes.where(notes: containing({flag: true})).to_a.map(&.id).should eq([rows[0].id])
+      quotes.where(notes: containing(Hash(String, String).new)).count.should eq(1)
+      quotes.where(notes: nil).count.should eq(2)
+
+      # A joined parent's columns are renamed inside its subquery, so meta names one column.
+      ledger = SugarSpec::Ledger.create!(meta: JSON.parse(%({"kind": "refund"})))
+      SugarSpec::Entry.create!(ledger_id: ledger.id, meta: JSON.parse(%({"kind": "sale"})))
+      joined = SugarSpec::Entry.query.joins(:ledger, SugarSpec::Ledger.query)
+      joined.where(meta: containing({kind: "sale"})).count.should eq(1)
+      joined.where(meta: containing({kind: "refund"})).count.should eq(0)
 
       SugarORM::Repo.transaction do
         SugarORM.sql_exec("SET LOCAL enable_seqscan = off")

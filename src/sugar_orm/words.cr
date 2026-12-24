@@ -164,10 +164,24 @@ end
 
 # The rows whose `jsonb` column contains *document*, PostgreSQL's `@>`: every key of an
 # object with an equal value, and every element of an array, at any depth.
-# `where(payload: containing({kind: "refund"}))`. A class's own `containing` wins inside
-# that class.
-def containing(
-  document : NamedTuple | Hash | Array | ::JSON::Any | ::JSON::Serializable,
-) : ::SugarORM::Contains
+# `where(payload: containing({kind: "refund"}))`. The document names only the keys to match,
+# so it is a NamedTuple, a Hash, an Array or a `JSON::Any`, not a record, whose JSON holds
+# every field. A class's own `containing` wins inside that class.
+def containing(document : NamedTuple) : ::SugarORM::Contains
+  ::SugarORM::Contains.new(document.to_json)
+end
+
+# :ditto:
+def containing(document : Hash) : ::SugarORM::Contains
+  ::SugarORM::Contains.new(document.to_json)
+end
+
+# :ditto:
+def containing(document : Array) : ::SugarORM::Contains
+  ::SugarORM::Contains.new(document.to_json)
+end
+
+# :ditto:
+def containing(document : ::JSON::Any) : ::SugarORM::Contains
   ::SugarORM::Contains.new(document.to_json)
 end

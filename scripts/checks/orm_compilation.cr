@@ -345,6 +345,15 @@ cases = {
     "compile_index_gin_not_jsonb.cr:7:5",
     "index gin: true takes one column whose codec is CONTAINABLE",
   ],
+  "compile_index_gin_two_columns" => [
+    "compile_index_gin_two_columns.cr:12:5",
+    "index gin: true takes one column whose codec is CONTAINABLE",
+  ],
+  "compile_containing_record" => [
+    "compile_containing_record.cr:14:47",
+    "expected argument #1 to 'containing' to be Array(T), Hash(K, V), JSON::Any or " \
+    "NamedTuple(T), not Payload",
+  ],
   "compile_index_gin_unique" => [
     "compile_index_gin_unique.cr:11:5",
     "Remediation: write `index :payload, gin: true` for a jsonb field, or drop gin:.",

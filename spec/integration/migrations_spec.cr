@@ -271,6 +271,22 @@ describe SugarORM::Migrator do
         "skipped index hand_written on events (gin index other than a jsonb_path_ops gin)")
       SugarORM::Differ.diff(declared, snapshot).clean?.should be_true
 
+      # A partial GIN index reads back by its name, and re-diffs clean.
+      predicate = "payload <> '{}'::jsonb"
+      partial = Catalog::Index.new(Catalog.partial_index_name("events", ["payload"], predicate),
+        ["payload"], gin: true, where: predicate)
+      both = [declared[0].copy_with(indexes: [gin, partial])]
+      added = SugarORM::DDL.statements(SugarORM::Differ.diff(both, snapshot).online)
+      added.should eq([%(CREATE INDEX CONCURRENTLY IF NOT EXISTS "#{partial.name}" ) +
+                       %(ON "events" USING gin ("payload" jsonb_path_ops) WHERE (#{predicate}))])
+      added.each { |statement| db.exec(statement) }
+      read = SugarORM::Introspection.read(db)
+      read.tables.find! { |table| table.name == "events" }.indexes.map(&.name).sort!
+        .should eq([gin.name, partial.name].sort)
+      read.skipped.none?(&.includes?(partial.name)).should be_true
+      SugarORM::Differ.diff(both, read).clean?.should be_true
+      db.exec(%(DROP INDEX "#{partial.name}"))
+
       plain = [declared[0].copy_with(indexes: [gin.copy_with(gin: false)])]
       swap = SugarORM::DDL.statements(SugarORM::Differ.diff(plain, snapshot).online)
       swap.first.should eq(%(CREATE INDEX CONCURRENTLY IF NOT EXISTS ) +
