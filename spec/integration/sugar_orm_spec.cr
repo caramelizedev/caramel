@@ -76,14 +76,15 @@ module SugarSpec
   end
 
   # An address is unique whatever its case: a plain unique index holds its lowercase key,
-  # and a check ties the key to the address.
+  # and a check ties the key to the address. Both sides fold ASCII letters only, so Crystal
+  # and PostgreSQL agree whatever the database's locale.
   struct Member < SugarORM::Schema
     schema "sugar_members" do
       field id : Int64, primary: true
       field email : String
       field email_key : String
       index :email_key, unique: true
-      check :email_key, "email_key = lower(email)"
+      check :email_key, %(email_key = lower(email COLLATE "C"))
     end
   end
 
@@ -1134,7 +1135,7 @@ describe "SugarORM with PostgreSQL" do
   it "keeps an address unique whatever its case through a key the changeset stores" do
     SugarSpec.with_tables(owner_url, runtime_url) do
       join = ->(email : String) do
-        SugarSpec::Member.create(email: email, email_key: email.downcase)
+        SugarSpec::Member.create(email: email, email_key: email.downcase(:ascii))
       end
       join.call("Ann@Acme.dev").saved?.should be_true
       taken = join.call("ann@acme.DEV")
@@ -1146,6 +1147,16 @@ describe "SugarORM with PostgreSQL" do
       expect_raises(SugarORM::CheckViolation, "check_sugar_members_email_key") do
         SugarSpec::Member.create(email: "Cy@acme.dev", email_key: "Cy@acme.dev")
       end
+      join.call("Émilie@Acme.dev").saved?.should be_true
+      expect_raises(SugarORM::CheckViolation, "check_sugar_members_email_key") do
+        found.update(email: "Ann.B@acme.dev")
+      end
+      moved = found.update(email: "Ann.B@acme.dev", email_key: "ann.b@acme.dev")
+      moved.saved?.should be_true
+      SugarSpec::Member.query.where(email_key: "ann.b@acme.dev").first!.email
+        .should eq("Ann.B@acme.dev")
+      found.update(email: "Bo@acme.dev", email_key: "bo@acme.dev")
+        .errors["email_key"].should eq(["has already been taken"])
     end
   end
 
