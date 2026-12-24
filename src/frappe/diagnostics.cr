@@ -10,6 +10,7 @@ module Caramel::Frappe
       "NULLABLE_WHERE"     => "A keyword where argument may be nil, which would match NULL rows.",
       "DOCUMENT_SHAPE"     => "A containing document names a key or value its field's type lacks.",
       "PAGE_INDEX"         => "A page by a field reads no index in its order, so it sorts rows.",
+      "CONTAINS_INDEX"     => "A containing reads no GIN index, so it reads every row.",
       "UNDEFINED_METHOD"   => "The receiver's type defines no such method or local variable.",
       "UNDEFINED_CONSTANT" => "No type or constant has this name here.",
       "NO_OVERLOAD"        => "No method signature accepts these arguments.",

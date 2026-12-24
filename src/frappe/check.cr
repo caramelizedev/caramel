@@ -7,7 +7,8 @@ module Caramel::Frappe
   # main target with the development defines and no code generation. Without
   # --error-trace the compiler prints only the frame Diagnostics parses.
   class Check
-    # caramel_check turns on the hints SugarORM gives as warnings, such as PAGE_INDEX.
+    # caramel_check turns on the hints SugarORM gives as warnings: PAGE_INDEX and
+    # CONTAINS_INDEX.
     DEFINES = ["-D", "caramel_development", "-D", "caramel_check"]
 
     def initialize(@project : Project, @tools : Tools, @output : IO)

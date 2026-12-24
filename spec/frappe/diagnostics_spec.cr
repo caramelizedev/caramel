@@ -5,7 +5,8 @@ require "../../src/frappe/diagnostics"
 # fixtures, captured from the repository root with
 #   scripts/crystal build spec/fixtures/<dir>/<name>.cr --no-codegen -D caramel_development
 # with the checkout's absolute path replaced by @@ROOT@@. sugar_orm_check_page_index.txt
-# is the output of a fixture that compiles, captured with -D caramel_check added.
+# and sugar_orm_check_contains_index.txt are the output of fixtures that compile, captured
+# with -D caramel_check added.
 private ROOT = File.expand_path("../..", __DIR__)
 
 # Every captured fixture failure, by fixture directory and file: the MRDP
@@ -76,7 +77,7 @@ describe Caramel::Frappe::Diagnostics do
         {name, diagnostic.code, diagnostic.location}.should eq({name, code, location})
       end
     end
-    Dir.children(File.join(ROOT, "spec/fixtures/compiler_output")).size.should eq(33)
+    Dir.children(File.join(ROOT, "spec/fixtures/compiler_output")).size.should eq(34)
   end
 
   it "turns a missing route field into MRDP with a PATCH into the contract block" do
@@ -163,6 +164,21 @@ describe Caramel::Frappe::Diagnostics do
     human.should contain("Add `index :email, :id` to User's schema.")
     Caramel::Frappe::Diagnostics.warnings("Warning: Deprecated Foo#bar. use baz", ROOT)
       .should be_empty
+  end
+
+  it "reads each CONTAINS_INDEX hint, from an instance where and a class where alike" do
+    path = File.join(ROOT, "spec/fixtures/compiler_output/sugar_orm_check_contains_index.txt")
+    output = File.read(path).gsub("@@ROOT@@", ROOT)
+    hints = Caramel::Frappe::Diagnostics.warnings(output, ROOT)
+    hints.map(&.location).should eq([
+      "spec/fixtures/sugar_orm/check_contains_index.cr:18:15",
+      "spec/fixtures/sugar_orm/check_contains_index.cr:19:16",
+    ])
+    String.build { |io| hints.first.to_mrdp(io) }.should eq(<<-MRDP)
+      WARN CONTAINS_INDEX at spec/fixtures/sugar_orm/check_contains_index.cr:18:15
+      MSG: no GIN index of events holds payload, so containing reads every row.
+      FIX: add `index :payload, gin: true` to Event's schema.\n
+      MRDP
   end
 
   it "keeps Caramel remediations, compiler hints and detail lines" do

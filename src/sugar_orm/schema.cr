@@ -1594,7 +1594,8 @@ module SugarORM
              "#{association[:name].id} : #{query.id} | ::SugarORM::Not(#{subquery.id}) | " +
                "#{unset.id}"
            end %}
-        {% signature = (signature + parent_params + child_params).join(", ") %}
+        {% parameters = signature + parent_params + child_params %}
+        {% signature = parameters.join(", ") %}
         {% where_names = columns.map(&.[:name]) + (parents + children).map(&.[:name]) %}
         {% where_forwarded = where_names.map { |name| "#{name.id}: #{name.id}" } %}
 
@@ -1602,7 +1603,43 @@ module SugarORM
         # value, an Array (= ANY), a Range, or the literal `nil` (IS NULL). A
         # value that may be nil is refused: it would match the NULL rows
         # whenever it happened to be nil.
+        # A containable column that no GIN index serves. Under `-D caramel_check`, which
+        # `frappe check` defines, a `where` that passes it `containing` or `not(containing)`
+        # resolves to an overload marked deprecated, so the compiler warns at the caller's line.
+        {% unserved = columns.select do |column|
+             column[:containable] && !indexes.any? do |index|
+               index[:gin] && !index[:where] && index[:columns] == [column[:name]]
+             end
+           end %}
+        {% if flag?(:caramel_check) %}
+          {% for column in unserved %}
+            {% own = "#{column[:name].id} : " %}
+            {% required = parameters.map do |parameter|
+                 parameter.starts_with?(own) ? own + "::SugarORM::Containment" : parameter
+               end %}
+            {% hint = "CONTAINS_INDEX no GIN index of #{table.id} holds #{column[:name].id}, " +
+                      "so containing reads every row. Remediation: add " +
+                      "`index :#{column[:name].id}, gin: true` to #{@type}'s schema." %}
+            @[Deprecated({{ hint }})]
+            def where(*, {{ required.join(", ").id }})
+              __sugar_keywords({{ where_forwarded.join(", ").id }})
+            end
+
+            @[Deprecated({{ hint }})]
+            def self.where(*, {{ required.join(", ").id }})
+              new.__sugar_keywords({{ where_forwarded.join(", ").id }})
+            end
+          {% end %}
+        {% end %}
+
+        # Overloads with equal restrictions resolve in the order they are defined, so this one
+        # follows the deprecated ones above.
         def where(*, {{ signature.id }})
+          __sugar_keywords({{ where_forwarded.join(", ").id }})
+        end
+
+        # The conditions of keyword `where`; public for `where` and its class form only.
+        def __sugar_keywords(*, {{ signature.id }})
           __sugar_conditions = [] of ::SugarORM::Condition
           {% for column in columns %}
             {% value = "::#{@type}.__sugar_encode_#{column[:name].id}(#{column[:name].id})" %}
@@ -1661,7 +1698,7 @@ module SugarORM
         end
 
         def self.where(*, {{ signature.id }})
-          new.where({{ where_forwarded.join(", ").id }})
+          new.__sugar_keywords({{ where_forwarded.join(", ").id }})
         end
 
         {% settable = columns.reject do |column|
