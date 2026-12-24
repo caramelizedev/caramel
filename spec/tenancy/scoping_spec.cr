@@ -331,6 +331,16 @@ describe "A page by a field of a tenanted schema" do
       rest = authors.page(2, by: :name, after: first.after)
       rest.records.map(&.name).should eq(%w[Zoe])
       rest.after.should be_nil
+
+      # The statement a page runs, led by the tenant's condition, reads the tenant's index.
+      name, id = first.after.not_nil!
+      same = TenancySpec::Author.query.where("(authors.name, authors.id) > (?, ?)", name, id)
+        .order_by(:name).order_by(:id).limit(3)
+      SugarORM::Repo.transaction do
+        SugarORM.sql_exec("SET LOCAL enable_seqscan = off")
+        plan = SugarORM::Repo.query_all("EXPLAIN #{same.to_sql}", same.binds, &.read(String))
+        plan.join("\n").should contain("index_authors_on_account_id_and_name_and_id")
+      end
     end
   end
 end

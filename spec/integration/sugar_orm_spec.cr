@@ -976,6 +976,9 @@ describe "SugarORM with PostgreSQL" do
 
   it "pages by another field, then the key, through ties and in both directions" do
     SugarSpec.with_tables(owner_url, runtime_url) do
+      empty = SugarSpec::User.query.page(2, by: :created_at)
+      empty.records.should be_empty
+      empty.after.should be_nil
       team = SugarSpec::Team.create!(name: "Acme")
       users = %w[d b a e c].map do |name|
         SugarSpec::User.create!(email: "#{name}@acme.dev", team_id: team.id)
@@ -1004,6 +1007,51 @@ describe "SugarORM with PostgreSQL" do
         .should eq(%w[d e].map { |name| "#{name}@acme.dev" })
       query.where(email: starting_with("d")).page(3, by: :email).records.size.should eq(1)
       query.page(5, by: :email).after.should be_nil
+    end
+  end
+
+  it "pages by a field through preloads, joins, a deleted cursor row and a Time in a URL" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      team = SugarSpec::Team.create!(name: "Acme")
+      users = %w[a b c d e].map do |name|
+        SugarSpec::User.create!(email: "#{name}@acme.dev", team_id: team.id)
+      end
+      users.each { |user| SugarSpec::Note.create!(body: "by #{user.email}", user_id: user.id) }
+      emails = users.map(&.email)
+
+      preloaded = SugarSpec::User.query.preload(:notes).page(2, by: :email)
+      preloaded.records.map { |user| user.notes.map(&.body) }
+        .should eq([["by a@acme.dev"], ["by b@acme.dev"]])
+      preloaded.after.should eq({"b@acme.dev", users[1].id})
+
+      # Both tables have id, created_at and updated_at; the page names its own table's.
+      joined = SugarSpec::User.query.joins(:team, SugarSpec::Team.query.where(name: "Acme"))
+      joined.page(3, by: :created_at, direction: :desc).records.map(&.email)
+        .should eq(emails.reverse.first(3))
+
+      # The cursor names a position, not a row, so deleting its row skips nothing.
+      first = SugarSpec::User.query.page(2, by: :email)
+      SugarSpec::Note.query.where(user_id: users[1].id).delete_all
+      users[1].delete.should be_true
+      SugarSpec::User.query.page(2, by: :email, after: first.after).records.map(&.email)
+        .should eq(emails[2, 2])
+
+      # PostgreSQL keeps microseconds; a cursor written to a URL keeps all six digits.
+      stamp = Time.utc(2026, 5, 1, 12, 0, 0, nanosecond: 123_456_000)
+      users[2..].each_with_index do |user, index|
+        SugarORM.sql_exec("UPDATE sugar_users SET created_at = $1 WHERE id = $2",
+          stamp + (index * 100).microseconds, user.id)
+      end
+      page = SugarSpec::User.query.page(1, by: :created_at)
+      time, id = page.after.not_nil!
+      param = time.to_rfc3339(fraction_digits: 6)
+      param.should eq("2026-05-01T12:00:00.123456Z")
+      from_url = {Time.parse_rfc3339(param), id}
+      SugarSpec::User.query.page(1, by: :created_at, after: from_url).records.map(&.email)
+        .should eq([emails[3]])
+      seconds = {Time.parse_rfc3339(time.to_rfc3339), id}
+      SugarSpec::User.query.page(1, by: :created_at, after: seconds).records.map(&.email)
+        .should eq([emails[2]])
     end
   end
 

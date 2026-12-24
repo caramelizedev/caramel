@@ -1775,11 +1775,11 @@ module SugarORM
                 cursor[1],
               ] of ::SugarORM::Value
             end
-            records = __sugar_page_by({{ column[:name] }}, stored, direction, size)
-            more = records.size > size
-            records = records.first(size)
-            last = records.last if more
+            rows = __sugar_page_by({{ column[:name] }}, stored, direction, size)
+            kept = rows.first(size)
+            last = kept.last if rows.size > size
             next_cursor = last ? {last.{{ column[:name].id }}, last.__sugar_primary_value} : nil
+            records = __sugar_with_preloads(kept)
             ::SugarORM::Page(typeof(records.first), {{ cursor }}).new(records, next_cursor)
           end
 
