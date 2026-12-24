@@ -529,12 +529,7 @@ module SugarORM
                      direction : Symbol,
                      size : Int32,
                      & : T -> K) forall K
-      order = columns.empty? ? "the primary key" : "#{columns.join(", ")} and the primary key"
-      refuse_keyset("page", size, order)
-      unless direction.in?(:asc, :desc)
-        raise ArgumentError.new("page direction must be :asc or :desc, not #{direction.inspect}")
-      end
-      raise ArgumentError.new("page takes after: or before:, not both") if after && before
+      refuse_page(columns, size, direction, after && before)
       backward = !before.nil?
       reading = backward ? (direction == :asc ? :desc : :asc) : direction
       rows = keyset_rows(columns, before || after, reading, size + 1)
@@ -911,6 +906,15 @@ module SugarORM
 
     # What `each_batch` and `page` refuse: a query that already orders or limits, and a size
     # that reads no row.
+    private def refuse_page(columns : Array(String), size : Int32, direction : Symbol, both) : Nil
+      order = columns.empty? ? "the primary key" : "#{columns.join(", ")} and the primary key"
+      refuse_keyset("page", size, order)
+      unless direction.in?(:asc, :desc)
+        raise ArgumentError.new("page direction must be :asc or :desc, not #{direction.inspect}")
+      end
+      raise ArgumentError.new("page takes after: or before:, not both") if both
+    end
+
     private def refuse_keyset(terminal : String,
                               size : Int32,
                               order : String = "the primary key") : Nil

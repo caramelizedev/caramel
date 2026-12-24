@@ -5,12 +5,13 @@ module Caramel::Frappe
   module MRDP
     CODES = %w[
       CONTRACT_MISMATCH N_PLUS_ONE NULLABLE_WHERE UNDEFINED_METHOD UNDEFINED_CONSTANT NO_OVERLOAD
-      SYNTAX COMPILE USAGE LINT_<RULE> DIFF_HALT RUNTIME REPEATED_QUERY
+      SYNTAX COMPILE USAGE LINT_<RULE> DIFF_HALT RUNTIME REPEATED_QUERY PAGE_INDEX
     ]
 
     GRAMMAR = <<-TEXT
       MRDP (with --agent, or whenever stdout is not a TTY)
       ERR <CODE>[:<HTTP status>] at <file>:<line>:<col> | <subject>
+      WARN <CODE> at <file>:<line>:<col>  # the same fields; the command still succeeds
       NODE: <kind of source node the error concerns>
       MISSING: <name>:<Type>
       MSG: <message>
@@ -29,8 +30,9 @@ module Caramel::Frappe
     def self.write(io : IO,
                    code : String,
                    at : String,
-                   fields : Enumerable(Tuple(String, String))) : Nil
-      io << "ERR " << code << " at " << at << '\n'
+                   fields : Enumerable(Tuple(String, String)),
+                   kind : String = "ERR") : Nil
+      io << kind << ' ' << code << " at " << at << '\n'
       fields.each { |key, value| io << key << ": " << flat(value) << '\n' }
     end
 
