@@ -30,6 +30,7 @@ private CAPTURED = {
     "compile_unsupported_type" => {"COMPILE", "6:13"},
   },
   "sugar_orm" => {
+    "compile_containing_unknown_key"    => {"DOCUMENT_SHAPE", "14:57"},
     "compile_missing_primary_key"       => {"COMPILE", "4:10"},
     "compile_n_plus_one"                => {"N_PLUS_ONE", "4:8"},
     "compile_non_literal_default"       => {"COMPILE", "6:11"},
@@ -74,7 +75,7 @@ describe Caramel::Frappe::Diagnostics do
         {name, diagnostic.code, diagnostic.location}.should eq({name, code, location})
       end
     end
-    Dir.children(File.join(ROOT, "spec/fixtures/compiler_output")).size.should eq(31)
+    Dir.children(File.join(ROOT, "spec/fixtures/compiler_output")).size.should eq(32)
   end
 
   it "turns a missing route field into MRDP with a PATCH into the contract block" do
@@ -131,6 +132,14 @@ describe Caramel::Frappe::Diagnostics do
       ERR UNDEFINED_METHOD at spec/fixtures/diagnostics/compile_undefined_method.cr:3:40
       MSG: undefined method 'statuss' for Caramel::Response
       FIX: Did you mean 'status'?\n
+      MRDP
+  end
+
+  it "reads the key and the remedy from SugarORM's document sentinel" do
+    mrdp(diagnose("sugar_orm_compile_containing_unknown_key")).should eq(<<-MRDP)
+      ERR DOCUMENT_SHAPE at spec/fixtures/sugar_orm/compile_containing_unknown_key.cr:14:57
+      MSG: where(payload: containing(…)) names the key 'knd', which Payload has not.
+      FIX: name one of its keys: kind, tags\n
       MRDP
   end
 

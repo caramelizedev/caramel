@@ -65,6 +65,8 @@ def exercise(db : DB::Database)
   User.query.page(10, after: 5_i64, direction: :desc).records.map(&.email)
   Event.query.where(payload: containing({kind: "refund", tags: ["late"]})).to_a.map(&.payload.kind)
   Event.query.where(extra: containing(JSON.parse(%({"a": 1})))).count(db)
+  Event.query.where(payload: not(containing({tags: ["spam"]}), unknown: :drop)).count(db)
+  Event.query.where(payload: containing({"kind" => "any key", "unchecked" => 1})).count(db)
   SugarORM::Repo.transaction(retries: 2) { SugarORM::Repo.exec("SELECT 1") }
 
   SugarORM::Repo.transaction do

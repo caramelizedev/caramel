@@ -91,6 +91,12 @@ module SugarORM
   abstract struct MayBeNil
   end
 
+  # What a keyword `where` returns for `containing(document)` whose keys or value types the
+  # field's JSON type does not have. Each schema generates
+  # `T::<Column>DocumentMismatch(Remediation)`, which has no query methods.
+  abstract struct DocumentMismatch
+  end
+
   # A query some other query can restrict its rows by: `T` is the schema whose keys it yields.
   abstract struct Subquery(T)
     abstract def __sugar_in_condition(column : String) : ::SugarORM::Condition
