@@ -50,6 +50,10 @@ cases = {
     "self.from_field(raw : Int32, & : String ->): weights",
     "field weights : Array(Grams), max: 3",
   ],
+  "compile_cursor_not_pair" => [
+    "cursor takes a pair of types and no default, like `cursor after : {Time, Int64}`: after",
+    "cursor after : Int64",
+  ],
   # The negative control: a type that only defines from_field is not a field value.
   "compile_duck_typed_value" => [
     "unsupported Caramel::RequestContract field type: Grams",

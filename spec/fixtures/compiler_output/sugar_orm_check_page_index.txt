@@ -1,0 +1,13 @@
+In spec/fixtures/sugar_orm/check_page_index.cr:5:14
+
+ 5 | Team.query.page(10, by: :created_at, direction: :desc)
+                ^---
+Warning: Deprecated Team::QueryOf(NamedTuple())#page. PAGE_INDEX no index of teams starts with created_at, id, so each page sorts the rows it reads. Remediation: add `index :created_at, :id` to Team's schema.
+
+In spec/fixtures/sugar_orm/check_page_index.cr:6:14
+
+ 6 | User.query.page(10, by: :email)
+                ^---
+Warning: Deprecated User::QueryOf(NamedTuple())#page. PAGE_INDEX no index of users starts with email, id, so each page sorts the rows it reads. Remediation: add `index :email, :id` to User's schema.
+
+A total of 2 warnings were found.

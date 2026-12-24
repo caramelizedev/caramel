@@ -1761,35 +1761,67 @@ module SugarORM
         {% for column in pageable %}
           {% camel = column[:name].camelcase.id %}
           {% cursor = "::Tuple(#{column[:type].id}, ::#{@type}::PrimaryKey)".id %}
+          {% key_name = primary[0] %}
+          {% wanted = [column[:name], key_name] %}
+          {% wanted = [tenant[:column]] + wanted if tenant %}
+          # An index that starts with the tenant column, the field and the key serves the page;
+          # so does a unique index of the field alone, where no two rows tie.
+          {% served = indexes.any? do |index|
+               leads = index[:columns][0...wanted.size] == wanted
+               alone = !tenant && index[:unique] && index[:columns] == [column[:name]]
+               !index[:where] && (leads || alone)
+             end %}
+          {% line = "index " + wanted.map { |name| ":#{name.id}" }.join(", ") %}
           # One page of *size* rows in the order of {{ column[:name].id }}, then the primary key,
-          # after the row the cursor *after* names (the `after` of the page before), ascending or
-          # `direction: :desc`. The cursor is the last row's {{ column[:name].id }} and key.
+          # ascending or `direction: :desc`: the rows after the cursor *after*, or just before the
+          # cursor *before*, each the `after` or `before` of another page. A cursor is a row's
+          # {{ column[:name].id }} and key.
+          {% if flag?(:caramel_check) && !served %}
+            # `frappe check` defines caramel_check and reports this at each caller's line.
+            @[Deprecated({{ "PAGE_INDEX no index of #{table.id} starts with " +
+                              wanted.join(", ") + ", so each page sorts the rows it reads. " +
+                              "Remediation: add `#{line.id}` to #{@type}'s schema." }})]
+          {% end %}
           def page(size : ::Int32,
                    *,
                    by : ::{{ @type }}::PageBy{{ camel }},
                    after : {{ cursor }}? = nil,
+                   before : {{ cursor }}? = nil,
                    direction : ::Symbol = :asc)
-            stored = after.try do |cursor|
-              [
-                ::{{ @type }}.__sugar_encode_{{ column[:name].id }}(cursor[0]),
-                cursor[1],
-              ] of ::SugarORM::Value
-            end
-            rows = __sugar_page_by({{ column[:name] }}, stored, direction, size)
-            kept = rows.first(size)
-            last = kept.last if rows.size > size
-            next_cursor = last ? {last.{{ column[:name].id }}, last.__sugar_primary_value} : nil
-            records = __sugar_with_preloads(kept)
-            ::SugarORM::Page(typeof(records.first), {{ cursor }}).new(records, next_cursor)
+            __sugar_page_{{ column[:name].id }}(size, after, before, direction)
           end
 
+          {% if flag?(:caramel_check) && !served %}
+            @[Deprecated({{ "PAGE_INDEX no index of #{table.id} starts with " +
+                              wanted.join(", ") + ", so each page sorts the rows it reads. " +
+                              "Remediation: add `#{line.id}` to #{@type}'s schema." }})]
+          {% end %}
           def page(db : ::SugarORM::Handle,
                    size : ::Int32,
                    *,
                    by : ::{{ @type }}::PageBy{{ camel }},
                    after : {{ cursor }}? = nil,
+                   before : {{ cursor }}? = nil,
                    direction : ::Symbol = :asc)
-            ::SugarORM::Repo.using(db) { page(size, by: by, after: after, direction: direction) }
+            ::SugarORM::Repo.using(db) do
+              __sugar_page_{{ column[:name].id }}(size, after, before, direction)
+            end
+          end
+
+          private def __sugar_page_{{ column[:name].id }}(size : ::Int32,
+                                                          after : {{ cursor }}?,
+                                                          before : {{ cursor }}?,
+                                                          direction : ::Symbol)
+            stored = ->(cursor : {{ cursor }}) do
+              [
+                ::{{ @type }}.__sugar_encode_{{ column[:name].id }}(cursor[0]),
+                cursor[1],
+              ] of ::SugarORM::Value
+            end
+            __sugar_page([{{ column[:name] }}], after.try(&stored), before.try(&stored),
+              direction, size) do |row|
+              {row.{{ column[:name].id }}, row.__sugar_primary_value}
+            end
           end
         {% end %}
       end

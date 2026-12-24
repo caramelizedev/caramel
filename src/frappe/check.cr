@@ -7,7 +7,8 @@ module Caramel::Frappe
   # main target with the development defines and no code generation. Without
   # --error-trace the compiler prints only the frame Diagnostics parses.
   class Check
-    DEFINES = ["-D", "caramel_development"]
+    # caramel_check turns on the hints SugarORM gives as warnings, such as PAGE_INDEX.
+    DEFINES = ["-D", "caramel_development", "-D", "caramel_check"]
 
     def initialize(@project : Project, @tools : Tools, @output : IO)
     end
@@ -17,6 +18,15 @@ module Caramel::Frappe
       compiler = IO::Memory.new
       status = type_check(entrypoint, compiler)
       if status.success?
+        hints = Diagnostics.warnings(compiler.to_s, @project.root)
+        hints.each do |hint|
+          if agent
+            hint.to_mrdp(@output)
+          else
+            hint.render(@output, color)
+            @output.puts
+          end
+        end
         if agent
           MRDP.ok(@output, "check", "#{files} files")
         else

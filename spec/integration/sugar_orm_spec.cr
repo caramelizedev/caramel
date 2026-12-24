@@ -1055,6 +1055,41 @@ describe "SugarORM with PostgreSQL" do
     end
   end
 
+  it "pages back with before:, by the key and by a field, keeping the page's order" do
+    SugarSpec.with_tables(owner_url, runtime_url) do
+      team = SugarSpec::Team.create!(name: "Acme")
+      users = %w[e d c b a].map do |name|
+        SugarSpec::User.create!(email: "#{name}@acme.dev", team_id: team.id)
+      end
+      query = SugarSpec::User.query
+
+      first = query.page(2)
+      first.earlier?.should be_false
+      second = query.page(2, after: first.after)
+      second.map(&.email).should eq(%w[c@acme.dev b@acme.dev])
+      second.before.should eq(users[2].id)
+      back = query.page(2, before: second.before)
+      back.map(&.email).should eq(first.map(&.email))
+      back.before.should be_nil
+      back.after.should eq(users[1].id)
+      query.page(2, before: users[4].id).map(&.email).should eq(%w[c@acme.dev b@acme.dev])
+      query.page(2, before: users[4].id).before.should eq(users[2].id)
+
+      # A page by a field in descending order pages back the same way.
+      by_email = query.page(2, by: :email, direction: :desc)
+      by_email.map(&.email).should eq(%w[e@acme.dev d@acme.dev])
+      next_page = query.page(2, by: :email, after: by_email.after, direction: :desc)
+      next_page.map(&.email).should eq(%w[c@acme.dev b@acme.dev])
+      next_page.before_params.should eq({"before"     => "c@acme.dev",
+                                         "before_key" => users[2].id.to_s})
+      previous = query.page(2, by: :email, before: next_page.before, direction: :desc)
+      previous.map(&.email).should eq(%w[e@acme.dev d@acme.dev])
+      previous.earlier?.should be_false
+      previous.after_params.should eq({"after" => "d@acme.dev", "after_key" => users[1].id.to_s})
+      query.page(2, by: :email, after: next_page.after, direction: :desc).more?.should be_false
+    end
+  end
+
   it "pages by an orderable codec field, comparing stored values" do
     SugarSpec.with_tables(owner_url, runtime_url) do
       days = ["2026-03-10", "2026-01-31", "2026-03-10", "2025-12-01"]

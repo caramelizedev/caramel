@@ -13,7 +13,7 @@ Reading every request the same way before routing, and checking CSRF on every wr
 ## Decision
 
 1. **Every action declares a typed contract, and each field is recorded as a compile-time constant.** One `Router.draw` block holds every route and verifies each against those constants at compile time.
-2. **Contracts are parsed, never hydrated.** Parsing collects every error instead of raising. An action's `handle` runs only with a valid contract.
+2. **Contracts are parsed, never hydrated.** Parsing collects every error instead of raising. An action's `handle` runs only with a valid contract. A `cursor` binds two fields that come together or not at all, and its getter returns the pair.
 3. **Any type binds as a contract field through a protocol in core.** The type names the wire type it binds from, and that wire type's grammar reads the request. Core names no type that uses the protocol; [ADR 0033](sweettalk/0033-framework-boundary.md) records one user.
 4. **One UUID spelling binds.** A `UUID` field or route parameter accepts the canonical lowercase hyphenated form only. A route parameter in any other form answers 404.
 5. **Matching walks a segment trie built once at boot from the compile-time route table, and allocates nothing.**
@@ -45,3 +45,4 @@ Reading every request the same way before routing, and checking CSRF on every wr
 - The authenticator runs before the contract binds, so an unauthenticated caller learns nothing from contract errors.
 - A method override is held to the POST's own policy, so an override never skips a check.
 - A hook whose core body only yields is inlined by Crystal, so it adds no call to core, and core names no library.
+- A page cursor is two plain values in the URL, so a link stays readable and no format needs versioning. Binding them as one pair turns half a cursor into a field error, where two nilable fields would let a handler page from a value with no key.

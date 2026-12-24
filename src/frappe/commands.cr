@@ -291,7 +291,8 @@ module Caramel::Frappe
         examples: ["dev", "dev --branch spike"]),
       Command.new("check #{MODE}",
         "Run the Tier-1 type check (crystal build --no-codegen) " \
-        "and report diagnostics; MRDP unless stdout is a TTY.",
+        "and report diagnostics, and warnings such as a page with no index " \
+        "that serves it; MRDP unless stdout is a TTY.",
         brief: "Type-check the application",
         examples: ["check", "check --agent"]),
       Command.new("lint #{MODE}",
