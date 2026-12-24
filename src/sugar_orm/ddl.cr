@@ -144,7 +144,11 @@ module SugarORM
         sql << "CREATE " << (index.unique ? "UNIQUE INDEX " : "INDEX ")
         sql << "CONCURRENTLY IF NOT EXISTS " if operation.concurrently
         sql << quote(index.name) << " ON " << quote(operation.table)
-        sql << " (" << index.columns.join(", ") { |column| quote(column) } << ')'
+        if index.gin
+          sql << " USING gin (" << quote(index.columns.first) << " jsonb_path_ops)"
+        else
+          sql << " (" << index.columns.join(", ") { |column| quote(column) } << ')'
+        end
         index.where.try { |predicate| sql << " WHERE (" << predicate << ')' }
       end
     end

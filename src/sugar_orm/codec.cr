@@ -21,6 +21,10 @@ module SugarORM
   # `where` then takes a Range of the field's type for the column, and binds
   # the encoded ends. Without the constant a Range fails compilation.
   #
+  # A codec that stores a `jsonb` document may declare `CONTAINABLE = true`, as
+  # `SugarORM::JSONB(T)` does. `where` then takes `containing(document)` for the
+  # column, `@>`, and `index` takes `gin: true` for it.
+  #
   # `SugarORM::DecimalCodec(P, S)` in `sugar_orm/decimal` stores a `BigDecimal`
   # in `numeric(P,S)`; it is required on its own, because `BigDecimal` links GMP.
   module Codec
@@ -46,6 +50,8 @@ module SugarORM
   #
   #     field snapshot : Snapshot, codec: SugarORM::JSONB(Snapshot)
   struct JSONB(T)
+    CONTAINABLE = true
+
     def self.sql_type : String
       "jsonb"
     end

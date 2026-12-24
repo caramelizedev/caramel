@@ -173,7 +173,7 @@ cases = {
   "compile_index_unknown_option" => [
     "compile_index_unknown_option.cr:7:5",
     "Unknown index option 'using'.",
-    "Remediation: an index takes `unique: true` and `where: \"SQL condition\"`.",
+    "Remediation: an index takes `unique: true`, `where: \"SQL condition\"` and `gin: true`.",
   ],
   "compile_upsert_partial_index" => [
     "compile_upsert_partial_index.cr:15:3",
@@ -332,6 +332,31 @@ cases = {
     "compile_version_twice.cr:7:",
     "Counter already has the version field 'lock_version'.",
     "Remediation: keep a single `version: true` field.",
+  ],
+  "compile_containing_codec" => [
+    "compile_containing_codec.cr:10:16",
+    "no overload matches 'Deadline::QueryOf(NamedTuple())#where', due_on: SugarORM::Contains",
+  ],
+  "compile_containing_text_field" => [
+    "compile_containing_text_field.cr:3:12",
+    "no overload matches 'Team::QueryOf(NamedTuple())#where', name: SugarORM::Contains",
+  ],
+  "compile_index_gin_not_jsonb" => [
+    "compile_index_gin_not_jsonb.cr:7:5",
+    "index gin: true takes one column whose codec is CONTAINABLE",
+  ],
+  "compile_index_gin_two_columns" => [
+    "compile_index_gin_two_columns.cr:12:5",
+    "index gin: true takes one column whose codec is CONTAINABLE",
+  ],
+  "compile_containing_record" => [
+    "compile_containing_record.cr:14:47",
+    "expected argument #1 to 'containing' to be Array(T), Hash(K, V), JSON::Any or " \
+    "NamedTuple(T), not Payload",
+  ],
+  "compile_index_gin_unique" => [
+    "compile_index_gin_unique.cr:11:5",
+    "Remediation: write `index :payload, gin: true` for a jsonb field, or drop gin:.",
   ],
   "compile_lock_positional_wait" => [
     "compile_lock_positional_wait.cr:3:12",

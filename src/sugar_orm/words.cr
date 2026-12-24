@@ -1,3 +1,5 @@
+require "json"
+
 module SugarORM
   # What `not(…)` does with the rows that hold no value in a nullable column.
   enum Unknown
@@ -14,6 +16,10 @@ module SugarORM
 
   # A LIKE pattern over a String column, built by `starting_with`, `ending_with` and `containing`.
   record Text, text : String, at : Symbol, any_case : Bool
+
+  # The JSON a `jsonb` column must contain, from `containing(document)`; it holds the
+  # document's JSON text.
+  record Contains, document : String
 
   # The condition a keyword `where` builds for one column's argument, whichever word it was
   # written with.
@@ -46,6 +52,11 @@ module SugarORM
     def self.column(column : String, value : ::SugarORM::Text,
                     nullable : Bool) : ::SugarORM::Condition
       ::SugarORM::Condition.text(column, value.text, value.at, value.any_case, nullable)
+    end
+
+    def self.column(column : String, value : ::SugarORM::Contains,
+                    nullable : Bool) : ::SugarORM::Condition
+      ::SugarORM::Condition.new(%("#{column}" @> ?::jsonb), [value.document] of ::SugarORM::Value)
     end
 
     # The condition for a belongs_to association's keyword: its parent query, or the parents
@@ -149,4 +160,28 @@ end
 # The rows whose text holds *text*. A class's own `containing` wins inside that class.
 def containing(text : String, *, any_case : Bool = false) : ::SugarORM::Text
   ::SugarORM::Text.new(text, :within, any_case)
+end
+
+# The rows whose `jsonb` column contains *document*, PostgreSQL's `@>`: every key of an
+# object with an equal value, and every element of an array, at any depth.
+# `where(payload: containing({kind: "refund"}))`. The document names only the keys to match,
+# so it is a NamedTuple, a Hash, an Array or a `JSON::Any`, not a record, whose JSON holds
+# every field. A class's own `containing` wins inside that class.
+def containing(document : NamedTuple) : ::SugarORM::Contains
+  ::SugarORM::Contains.new(document.to_json)
+end
+
+# :ditto:
+def containing(document : Hash) : ::SugarORM::Contains
+  ::SugarORM::Contains.new(document.to_json)
+end
+
+# :ditto:
+def containing(document : Array) : ::SugarORM::Contains
+  ::SugarORM::Contains.new(document.to_json)
+end
+
+# :ditto:
+def containing(document : ::JSON::Any) : ::SugarORM::Contains
+  ::SugarORM::Contains.new(document.to_json)
 end

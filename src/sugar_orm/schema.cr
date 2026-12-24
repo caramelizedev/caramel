@@ -367,6 +367,10 @@ module SugarORM
           {% if resolved && resolved.has_constant?("ORDERABLE") %}
             {% orderable = resolved.constant("ORDERABLE").stringify == "true" %}
           {% end %}
+          {% containable = false %}
+          {% if resolved && resolved.has_constant?("CONTAINABLE") %}
+            {% containable = resolved.constant("CONTAINABLE").stringify == "true" %}
+          {% end %}
           {% if is_primary && scalar == "UUID" %}
             {% default = "uuidv7()" %}
           {% end %}
@@ -386,6 +390,7 @@ module SugarORM
                renamed_from: renamed,
                codec:        codec,
                orderable:    orderable,
+               containable:  containable,
                written:      written,
                references:   nil,
              } %}
@@ -569,10 +574,13 @@ module SugarORM
           {% end %}
           {% unique = false %}
           {% predicate = nil %}
+          {% gin = false %}
           {% for argument in named %}
             {% option = argument.name.stringify %}
             {% if option == "unique" && argument.value.is_a?(BoolLiteral) %}
               {% unique = argument.value %}
+            {% elsif option == "gin" && argument.value.is_a?(BoolLiteral) %}
+              {% gin = argument.value %}
             {% elsif option == "where" && argument.value.is_a?(StringLiteral) %}
               {% predicate = argument.value %}
               {% if predicate.strip.empty? || predicate =~ /;/ %}
@@ -582,8 +590,8 @@ module SugarORM
               {% end %}
             {% else %}
               {% problem = "Unknown index option '#{argument.name}'.\n" +
-                           "Remediation: an index takes `unique: true` and " +
-                           "`where: \"SQL condition\"`." %}
+                           "Remediation: an index takes `unique: true`, " +
+                           "`where: \"SQL condition\"` and `gin: true`." %}
               {% statement.raise problem + statement_at %}
             {% end %}
           {% end %}
@@ -592,6 +600,7 @@ module SugarORM
                columns: statement.args.map(&.id.stringify),
                unique:  unique,
                where:   predicate,
+               gin:     gin,
              } %}
 
         {% elsif kind == "json" %}
@@ -746,6 +755,17 @@ module SugarORM
             {% node.raise problem + node_at %}
           {% end %}
         {% end %}
+        {% if index[:gin] %}
+          {% indexed_column = columns.find { |candidate| candidate[:name] == index[:columns][0] } %}
+          {% unless index[:columns].size == 1 && indexed_column[:containable] && !index[:unique] %}
+            {% problem = "index gin: true takes one column whose codec is CONTAINABLE, " +
+                         "such as SugarORM::JSONB(T), and is not unique.\n" +
+                         "Remediation: write `index :payload, gin: true` for a jsonb field, " +
+                         "or drop gin:." %}
+            {% node.raise problem + "\n  --> #{node.filename.id}:" +
+                          "#{node.line_number}:#{node.column_number}" %}
+          {% end %}
+        {% end %}
         {% index_name = "index_#{table.id}_on_#{index[:columns].join("_and_").id}" %}
         {% suffix = "" %}
         {% if index[:where] %}
@@ -773,7 +793,7 @@ module SugarORM
           {% indexed = indexed + [tenant[:column]] %}
         {% end %}
         {% entry = {name: index_name, columns: indexed, unique: index[:unique], tenant: false,
-                    where: index[:where], suffix: suffix} %}
+                    where: index[:where], suffix: suffix, gin: index[:gin]} %}
         {% indexes = replaced + [entry] %}
         {% if index[:unique] && !index[:where] %}
           {% unique_targets << {key: index[:columns].join("_and_"), columns: indexed} %}
@@ -1288,6 +1308,17 @@ module SugarORM
             value.nil? ? nil : {{ column[:codec] }}.encode(value)
           end
 
+          {% if column[:containable] %}
+            # Passes the document of `containing(document)` through; it is JSON already.
+            # Libraries outside the framework call it, so changing its name, arguments or
+            # meaning breaks them.
+            def self.__sugar_encode_{{ column[:name].id }}(
+              value : ::SugarORM::Contains
+            ) : ::SugarORM::Contains
+              value
+            end
+          {% end %}
+
           {% if column[:orderable] %}
             # Encodes both ends of a range of this orderable codec column. Libraries
             # outside the framework call it, so changing its name, arguments or meaning
@@ -1408,6 +1439,7 @@ module SugarORM
                 columns: {{ index[:columns] }} of String,
                 unique: {{ index[:unique] }},
                 where: {{ index[:where] }},
+                gin: {{ index[:gin] ? true : false }},
               ),
             {% end %}
           ] of ::SugarORM::Catalog::Index,
@@ -1483,7 +1515,8 @@ module SugarORM
                  "Range(#{sugar.id}, ::Nil)",
                  "Range(::Nil, #{sugar.id})",
                ] : [] of Nil
-               accepted = [sugar] + ranges + nilable
+               contained = column[:containable] ? ["::SugarORM::Contains"] : [] of Nil
+               accepted = [sugar] + ranges + contained + nilable
              else
                negated = ([scalar, "Array(#{scalar.id})"] + ranges).map do |type|
                  "::SugarORM::Not(#{type.id})"

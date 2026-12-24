@@ -252,6 +252,50 @@ describe SugarORM::Migrator do
     end
   end
 
+  it "builds a GIN index over a jsonb column, reads it back and leaves another GIN alone" do
+    id = Catalog::Column.new("id", "bigint", false, nil, primary: true, identity: true)
+    payload = Catalog::Column.new("payload", "jsonb", false, nil)
+    gin = Catalog::Index.new("index_events_on_payload", ["payload"], gin: true)
+    declared = [Catalog::Table.new("events", [id, payload], [gin])]
+    with_scratch_database do |db|
+      creation = SugarORM::Differ.diff(declared, [] of Catalog::Table)
+      statements = SugarORM::DDL.statements(creation.transactional)
+      SugarORM::Migrator.new(db, [SugarORM::Migration.new(1_i64, "create", statements)])
+        .migrate.should eq(1)
+      db.exec("CREATE INDEX hand_written ON events USING gin (payload)")
+
+      snapshot = SugarORM::Introspection.read(db)
+      live = snapshot.tables.find! { |table| table.name == "events" }
+      live.indexes.should eq([gin])
+      snapshot.skipped.should contain(
+        "skipped index hand_written on events (gin index other than a jsonb_path_ops gin)")
+      SugarORM::Differ.diff(declared, snapshot).clean?.should be_true
+
+      # A partial GIN index reads back by its name, and re-diffs clean.
+      predicate = "payload <> '{}'::jsonb"
+      partial = Catalog::Index.new(Catalog.partial_index_name("events", ["payload"], predicate),
+        ["payload"], gin: true, where: predicate)
+      both = [declared[0].copy_with(indexes: [gin, partial])]
+      added = SugarORM::DDL.statements(SugarORM::Differ.diff(both, snapshot).online)
+      added.should eq([%(CREATE INDEX CONCURRENTLY IF NOT EXISTS "#{partial.name}" ) +
+                       %(ON "events" USING gin ("payload" jsonb_path_ops) WHERE (#{predicate}))])
+      added.each { |statement| db.exec(statement) }
+      read = SugarORM::Introspection.read(db)
+      read.tables.find! { |table| table.name == "events" }.indexes.map(&.name).sort!
+        .should eq([gin.name, partial.name].sort)
+      read.skipped.none?(&.includes?(partial.name)).should be_true
+      SugarORM::Differ.diff(both, read).clean?.should be_true
+      db.exec(%(DROP INDEX "#{partial.name}"))
+
+      plain = [declared[0].copy_with(indexes: [gin.copy_with(gin: false)])]
+      swap = SugarORM::DDL.statements(SugarORM::Differ.diff(plain, snapshot).online)
+      swap.first.should eq(%(CREATE INDEX CONCURRENTLY IF NOT EXISTS ) +
+                           %("index_events_on_payload_swap" ON "events" ("payload")))
+      swap.each { |statement| db.exec(statement) }
+      SugarORM::Differ.diff(plain, SugarORM::Introspection.read(db)).clean?.should be_true
+    end
+  end
+
   it "reads back range and expression checks, so the re-diff of a created table is empty" do
     id = Catalog::Column.new("id", "bigint", false, nil, primary: true, identity: true)
     integer = ->(name : String) { Catalog::Column.new(name, "integer", false, nil) }

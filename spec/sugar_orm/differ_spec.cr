@@ -490,6 +490,24 @@ describe SugarORM::Differ do
     ])
   end
 
+  it "builds a GIN index, leaves a matching one alone and swaps a btree index for one" do
+    gin = Catalog::Index.new("index_books_on_meta", ["meta"], gin: true)
+    added = Differ.diff([books(indexes: [gin])], [books])
+    sql(added.online).should eq([
+      %(CREATE INDEX CONCURRENTLY IF NOT EXISTS "index_books_on_meta" ) +
+      %(ON "books" USING gin ("meta" jsonb_path_ops)),
+    ])
+    Differ.diff([books(indexes: [gin])], [books(indexes: [gin])]).empty?.should be_true
+    btree = gin.copy_with(gin: false)
+    swapped = Differ.diff([books(indexes: [gin])], [books(indexes: [btree])])
+    sql(swapped.online).should eq([
+      %(CREATE INDEX CONCURRENTLY IF NOT EXISTS "index_books_on_meta_swap" ) +
+      %(ON "books" USING gin ("meta" jsonb_path_ops)),
+      %(DROP INDEX CONCURRENTLY IF EXISTS "index_books_on_meta"),
+      %(ALTER INDEX "index_books_on_meta_swap" RENAME TO "index_books_on_meta"),
+    ])
+  end
+
   it "builds a changed index under a swap name of at most 63 bytes" do
     name = "index_books_on_" + "a" * 48
     actual = books([nullable("a")], [Catalog::Index.new(name, ["a"])])
@@ -718,10 +736,22 @@ describe SugarORM::Catalog do
     check = Catalog::Check.new("check_books_pages", column: "pages", min: 0_i64, max: 9_i64)
     dates = Catalog::Check.new("check_books_dates", expression: "starts_at < ends_at")
     partial = Catalog::Index.new("index_books_on_email_where_1", ["email"], where: "x IS NULL")
-    tables = [books([email], [index, partial], [key], ["legacy"], [check, dates])]
+    gin = Catalog::Index.new("index_books_on_email_gin", ["email"], gin: true)
+    tables = [books([email], [index, partial, gin], [key], ["legacy"], [check, dates])]
     Catalog.from_json(Catalog.to_json(tables)).should eq(tables)
-    unnamed = %({"version":4,"tables":[{"name":"x"}]})
+    unnamed = %({"version":5,"tables":[{"name":"x"}]})
     expect_raises(ArgumentError, "invalid schema document") { Catalog.from_json(unnamed) }
+  end
+
+  it "reads a version 4 document, which has no GIN indexes" do
+    partial = Catalog::Index.new("index_books_on_email_where_1", ["email"], where: "x IS NULL")
+    tables = [books([nullable("email")], [partial])]
+    document = JSON.parse(Catalog.to_json(tables)).as_h
+    document["version"] = JSON::Any.new(4_i64)
+    document["tables"].as_a.each do |table|
+      table["indexes"].as_a.each(&.as_h.delete("gin"))
+    end
+    Catalog.from_json(document.to_json).should eq(tables)
   end
 
   it "reads a version 3 document, which has no index predicates, and refuses an older one" do
@@ -730,7 +760,7 @@ describe SugarORM::Catalog do
     document = JSON.parse(Catalog.to_json(tables)).as_h
     document["version"] = JSON::Any.new(3_i64)
     document["tables"].as_a.each do |table|
-      table["indexes"].as_a.each(&.as_h.delete("where"))
+      table["indexes"].as_a.each { |entry| entry.as_h.delete("where"); entry.as_h.delete("gin") }
     end
     Catalog.from_json(document.to_json).should eq(tables)
     earlier = %({"version":2,"tables":[]})

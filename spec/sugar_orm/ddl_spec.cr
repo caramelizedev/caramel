@@ -78,6 +78,17 @@ describe SugarORM::DDL do
       .should eq(%(ALTER INDEX "a_swap" RENAME TO "a"))
   end
 
+  it "builds a GIN index over one jsonb column with jsonb_path_ops, partial or not" do
+    gin = Catalog::Index.new("index_events_on_payload", ["payload"], gin: true)
+    DDL.render(Differ::AddIndex.new("events", gin, concurrently: true))
+      .should eq(%(CREATE INDEX CONCURRENTLY IF NOT EXISTS "index_events_on_payload" ) \
+                 %(ON "events" USING gin ("payload" jsonb_path_ops)))
+    partial = gin.copy_with(name: "index_events_on_payload_where_1", where: "kept")
+    DDL.render(Differ::AddIndex.new("events", partial, concurrently: false))
+      .should eq(%(CREATE INDEX "index_events_on_payload_where_1" ) \
+                 %(ON "events" USING gin ("payload" jsonb_path_ops) WHERE (kept)))
+  end
+
   it "marks only explicit renames and drops with the annotation the linter accepts" do
     rename = Differ::RenameColumn.new("teams", "email", "billing_email")
     explicit = Differ::DropColumn.new("teams", "legacy", explicit: true)

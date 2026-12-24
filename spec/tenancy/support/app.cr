@@ -67,6 +67,17 @@ module TenancySpec
     end
   end
 
+  # A tenant's events, found by what their payload contains. The GIN index holds no tenant
+  # column: PostgreSQL combines it with the tenant's own index.
+  struct Event < SugarORM::Schema
+    schema "events" do
+      field id : UUID, primary: true
+      tenant account : Account
+      field payload : JSON::Any, codec: SugarORM::JSONB(JSON::Any)
+      index :payload, gin: true
+    end
+  end
+
   # Shared by every tenant; its books and its pick are tenanted.
   struct Shelf < SugarORM::Schema
     schema "shelves" do

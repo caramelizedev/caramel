@@ -318,3 +318,30 @@ describe "A partial unique index of a tenanted schema" do
     index.columns.should eq(["code", "account_id"])
   end
 end
+
+describe "Containment on a tenanted schema" do
+  it "finds only the bound tenant's rows, through a GIN index that holds no tenant column" do
+    acme, globex = two_tenants
+    refund = JSON.parse(%({"kind": "refund", "tags": ["late"]}))
+    Tenancy.with(globex) { TenancySpec::Event.create!(payload: refund) }
+    Tenancy.with(acme) do
+      TenancySpec::Event.create!(payload: refund)
+      TenancySpec::Event.create!(payload: JSON.parse(%({"kind": "sale"})))
+      refunds = TenancySpec::Event.query.where(payload: containing({kind: "refund"}))
+      refunds.count.should eq(1)
+      refunds.first!.account_id.should eq(acme.id)
+    end
+    Tenancy.without do
+      every = TenancySpec::Event.query.where(payload: containing({kind: "refund"}))
+      every.count.should eq(2)
+      # The tenant's condition may read the tenant's own index; containment alone reads GIN.
+      SugarORM::Repo.transaction do
+        SugarORM.sql_exec("SET LOCAL enable_seqscan = off")
+        plan = SugarORM::Repo.query_all("EXPLAIN #{every.to_sql}", every.binds, &.read(String))
+        plan.join("\n").should contain("Bitmap Index Scan on index_events_on_payload")
+      end
+    end
+    index = TenancySpec::Event.__sugar_table.indexes.find!(&.gin)
+    index.columns.should eq(["payload"])
+  end
+end
